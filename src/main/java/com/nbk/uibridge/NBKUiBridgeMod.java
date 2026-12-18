@@ -47,6 +47,7 @@ public class NBKUiBridgeMod implements ModInitializer {
             movementEngine.onServerTick(server);
             combatEngine.onServerTick(server);
             abodeGuard.onServerTick(server);
+            guiBridge.onServerTick(server);
         });
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {

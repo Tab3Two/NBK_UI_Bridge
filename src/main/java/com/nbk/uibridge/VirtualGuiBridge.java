@@ -52,6 +52,17 @@ public class VirtualGuiBridge {
         return "Full-90-Slot Scroll Canvas (0-dep)";
     }
 
+    public void onServerTick(MinecraftServer server) {
+        if (!config.enableVirtualGui) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            String name = player.getScoreboardName();
+            if (VersionCompat.getScore(server, name, "eg.open_hub", 0) >= 1) {
+                VersionCompat.setScore(server, name, "eg.open_hub", 0);
+                openMenu(player, "hub");
+            }
+        }
+    }
+
     public void openMenu(ServerPlayer player, String menuId) {
         if (!config.enableVirtualGui || player == null) return;
         switch (menuId.toLowerCase()) {
