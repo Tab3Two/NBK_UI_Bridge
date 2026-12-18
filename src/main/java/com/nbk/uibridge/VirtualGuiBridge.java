@@ -12,8 +12,8 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -58,7 +58,7 @@ public class VirtualGuiBridge {
         Map<Integer, String> actions = new HashMap<>();
 
         // Fill subtle glass border
-        ItemStack border = namedItem(Items.BLACK_STAINED_GLASS_PANE, " ", ChatFormatting.DARK_GRAY);
+        ItemStack border = namedItem(Items.GLASS_PANE, " ", ChatFormatting.DARK_GRAY);
         for (int i = 0; i < 54; i++) {
             if (i < 9 || i >= 45 || i % 9 == 0 || i % 9 == 8) {
                 inv.setItem(i, border.copy());
@@ -116,25 +116,35 @@ public class VirtualGuiBridge {
     }
 
     private static final class VirtualChestMenu extends ChestMenu {
-        private final Map<Integer, String> actions;
-
         VirtualChestMenu(int syncId, Inventory playerInv, Container container, Map<Integer, String> actions) {
             super(MenuType.GENERIC_9x6, syncId, playerInv, container, 6);
-            this.actions = actions;
-        }
-
-        @Override
-        public void clicked(int slotId, int button, ClickType clickType, Player player) {
-            // Strictly block item theft/movement in virtual GUI
-            if (slotId >= 0 && slotId < 54 && player instanceof ServerPlayer sp) {
-                String cmd = actions.get(slotId);
-                if (cmd != null) {
-                    sp.closeContainer();
-                    if (!"__CLOSE__".equals(cmd)) {
-                        MinecraftServer server = ((ServerLevel) sp.level()).getServer();
-                        VersionCompat.runAsPlayer(server, sp, cmd);
+            // Replace top 54 slots with read-only button slots (version-proof: no ClickType/ContainerInput dependency!)
+            for (int i = 0; i < 54 && i < this.slots.size(); i++) {
+                final int slotIdx = i;
+                Slot orig = this.slots.get(i);
+                Slot btnSlot = new Slot(container, orig.getContainerSlot(), orig.x, orig.y) {
+                    @Override
+                    public boolean mayPlace(ItemStack stack) {
+                        return false;
                     }
-                }
+
+                    @Override
+                    public boolean mayPickup(Player player) {
+                        if (player instanceof ServerPlayer sp) {
+                            String cmd = actions.get(slotIdx);
+                            if (cmd != null) {
+                                sp.closeContainer();
+                                if (!"__CLOSE__".equals(cmd)) {
+                                    MinecraftServer server = ((ServerLevel) sp.level()).getServer();
+                                    VersionCompat.runAsPlayer(server, sp, cmd);
+                                }
+                            }
+                        }
+                        return false;
+                    }
+                };
+                btnSlot.index = orig.index;
+                this.slots.set(i, btnSlot);
             }
         }
 
