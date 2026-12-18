@@ -3,7 +3,9 @@ package com.nbk.uibridge;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.numbers.NumberFormat;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ServerScoreboard;
 import net.minecraft.server.level.ServerPlayer;
@@ -249,6 +251,27 @@ public final class VersionCompat {
             }
         } catch (Throwable ignored) {}
         return false;
+    }
+
+    public static Style applyFont(Style style, String namespace, String path) {
+        if (style == null) return Style.EMPTY;
+        try {
+            Identifier id = Identifier.fromNamespaceAndPath(namespace, path);
+            // Try MC 1.21.9–26.2+ FontDescription.Resource(Identifier)
+            try {
+                Class<?> fdRes = Class.forName("net.minecraft.network.chat.FontDescription$Resource");
+                Object desc = fdRes.getConstructor(Identifier.class).newInstance(id);
+                Class<?> fdBase = Class.forName("net.minecraft.network.chat.FontDescription");
+                Method m = Style.class.getMethod("withFont", fdBase);
+                Object res = m.invoke(style, desc);
+                if (res instanceof Style s) return s;
+            } catch (Throwable ignored) {}
+            // Fallback: direct withFont(Identifier)
+            Method m2 = Style.class.getMethod("withFont", Identifier.class);
+            Object res2 = m2.invoke(style, id);
+            if (res2 instanceof Style s) return s;
+        } catch (Throwable ignored) {}
+        return style;
     }
 
     public static void sendActionBar(ServerPlayer player, Component msg) {
