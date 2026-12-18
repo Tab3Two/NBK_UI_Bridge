@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "nbk_ui_bridge",
+  "version": "${version}",
+  "name": "NBK UI & Physics Bridge",
+  "description": "Zero-client-mod Fabric server bridge for Ngu Bo Khuc (MC 26.2+): native setVelocity Khinh Cong & Dash physics, dual Combat (Skill Bar + L/R combos), 0-TPS Circular Abode Guard, and Dual-Backend Virtual Chest GUI (Polymer SGUI auto-detect + Vanilla ChestMenu fallback + Bedrock Floodgate support).",
+  "authors": [
+    "NBK Project"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.nbk.uibridge.NBKUiBridgeMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": ">=26.1",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
