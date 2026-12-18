@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "er_gen:item/gui_slot_frame"
+  },
+  "display": {
+    "gui": {
+      "translation": [0, 0, -1],
+      "scale": [1.12, 1.12, 1.0]
+    }
+  }
+}

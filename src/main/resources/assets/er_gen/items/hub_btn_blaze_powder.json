@@ -1,0 +1,9 @@
+{
+  "model": {
+    "type": "minecraft:composite",
+    "models": [
+      { "type": "minecraft:model", "model": "er_gen:item/gui_slot_frame" },
+      { "type": "minecraft:model", "model": "minecraft:item/blaze_powder" }
+    ]
+  }
+}

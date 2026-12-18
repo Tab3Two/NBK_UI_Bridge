@@ -89,9 +89,9 @@ public class CircularAbodeGuard {
             for (Entity entity : level.getAllEntities()) {
                 if (VersionCompat.hasTag(entity, "tn_abode_core") || VersionCompat.hasTag(entity, "eg_abode_flag") || VersionCompat.hasTag(entity, "eg_abode_core")) {
                     String holder = entity.getStringUUID();
-                    int rad = VersionCompat.getScore(server, holder, "eg.abode_rad", (int) config.abodeDefaultRadius);
-                    int ownerPid = VersionCompat.getScore(server, holder, "eg.abode_own", 0);
-                    double r = Math.max(8.0, rad);
+                    int tier = VersionCompat.getScore(server, holder, "eg.abode_tier", 0);
+                    double r = (tier >= 1) ? (Math.min(8, tier) * 16.0) : config.abodeDefaultRadius;
+                    int ownerPid = VersionCompat.getScore(server, holder, "eg.abode_owner", 0);
                     found.add(new AbodeZone(level.dimension(), entity.getX(), entity.getZ(), r * r, ownerPid));
                 }
             }
@@ -108,7 +108,7 @@ public class CircularAbodeGuard {
 
         ResourceKey<Level> dim = player.level().dimension();
         MinecraftServer server = ((ServerLevel) player.level()).getServer();
-        int playerPid = VersionCompat.getScore(server, player.getScoreboardName(), "eg.pid", -1);
+        int playerPid = VersionCompat.getScore(server, player.getScoreboardName(), "eg.player_uid", -1);
 
         double px = pos.getX() + 0.5;
         double pz = pos.getZ() + 0.5;

@@ -1,16 +1,22 @@
 package com.nbk.uibridge;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.BossEvent;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
@@ -18,15 +24,18 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Wave 3A v2 — Nghich Thuy Han Dash & Khinh Cong Physics Engine + 2x/3x Shift Gestures.
- * - 8-way Dash:
- *     * Out-of-combat: 3 distinct stages (Khoi Bo -> Lien Bo -> Dot Bo), configurable delays/VFX/costs.
- *     * In-combat (eg.mov_combat > 0): shorter distance, ~0.5s no-sprint lock, max 2 consecutive dashes then cooldown.
- * - Look-direction Khinh Cong:
- *     * 5 distinct stages; Stage 5 (Dai Khinh Cong) requires accumulated charge points (eg.qg_charge).
- *     * +1 Special mid-air technique (Shift + Space: Thang Khong) boosts altitude & resets stage chain!
- *     * Smooth Slow Falling glide, instant Quick Land anytime, 100% fall-damage immunity until grounded.
- * - 2x/3x Shift 3-Zone Gesture Dispatcher (20 TPS, 0.8s window).
+ * Wave 3A v3 — Nghich Thuy Han Movement, Water-Walk & Progressive Stamina Engine.
+ * - Out-of-Combat 8-way 3-Stage Dash (with 4-tick ground-grace so 3rd stage never drops!).
+ * - In-Combat 8-way Dash (shorter, 0.5s no-sprint lock, max 2 consecutive -> cooldown).
+ * - Out-of-Combat Khinh Cong:
+ *     * Ground + Look Up (-50 deg) + Hold Shift + Space -> Dang Khong (launch!)
+ *     * Mid-air + Look Up (-50 deg) + Space -> Thang Khong (altitude boost + reset chain!)
+ *     * Mid-air + Space (Level/Down) -> Stages 1..4 (2-Axis Horizontal Yaw + gentle Y lift) + Stage 5 Dai Khinh Cong (when charge == 100)
+ *     * Mid-air + Shift/Ctrl -> Instant Quick Land (100% fall damage immunity!)
+ * - In-Combat Khinh Cong:
+ *     * Double-Space -> Long fast forward leap, 0 delay until stamina empty, locks damage skills!
+ * - Underwater Safe: Khinh Cong disabled underwater; Water-Walk runs ONLY while sprinting above water (never breaks vanilla swimming!).
+ * - NTH Stamina Economy: Vanilla sprint drains stamina + progressive resting regen ramp (Phase 1 -> 2 -> 3).
  */
 public class MovementPhysicsEngine {
     private static final class MoveState {
@@ -41,13 +50,17 @@ public class MovementPhysicsEngine {
         int dashStage;
         int dashWindowTicks;
 
-        // In-combat Dash (max 2 consecutive + 0.5s no-sprint)
+        // In-combat Dash
         int combatDashCount;
         int combatDashWindow;
         int combatDashCooldown;
         int noSprintTicks;
 
-        // Khinh Cong (5 stages + Stage 5 Dai Khinh Cong + Special + Quick Land)
+        // In-combat Khinh Cong (Double-Space leap)
+        int doubleSpaceWindow;
+        int combatQgLockTicks;
+
+        // Out-of-combat Khinh Cong (5 stages + Dai Khinh Cong + Look-Up Ascend + Quick Land)
         int qgStage;
         int qgCooldown;
         int qgSpecialCooldown;
@@ -57,13 +70,20 @@ public class MovementPhysicsEngine {
         int landingGraceTicks;
         int airChargeTicks;
 
-        // Stamina engine
+        // Water-walk & Sprint stamina counters
+        int sprintDrainCounter;
+        int waterWalkDrainCounter;
+
+        // Progressive NTH Stamina Regen
         int stamTickCounter;
         int regenDelayTicks;
+        int restStreakTicks;
+        double regenAccumulator;
         int exhaustTicks;
         int fullStamTicks;
         boolean wasExhausted;
         boolean wasHudVisible;
+        ServerBossEvent stamBossBar;
 
         // 2x / 3x Shift Gesture state
         int gestureTaps;
@@ -92,17 +112,13 @@ public class MovementPhysicsEngine {
                 continue;
             }
             MoveState st = states.computeIfAbsent(player.getUUID(), id -> new MoveState());
-            tickStamina(server, player, st);
-
             VersionCompat.PlayerKeys keys = VersionCompat.readClientKeys(player);
+
+            tickStamina(server, player, st);
             tickGestures(server, player, st, keys);
 
             if (player.getAbilities().flying) {
-                st.airTicks = 0;
-                st.qgStage = 0;
-                st.qgActive = false;
-                st.qgQuickLanding = false;
-                st.noFallDamage = false;
+                resetAirState(server, player, st);
                 st.wasShift = keys.shift();
                 st.wasJump = keys.jump();
                 st.wasSprint = keys.sprint();
@@ -113,11 +129,25 @@ public class MovementPhysicsEngine {
     }
 
     public void onPlayerDisconnect(UUID uuid) {
-        states.remove(uuid);
+        MoveState st = states.remove(uuid);
+        if (st != null && st.stamBossBar != null) {
+            st.stamBossBar.removeAllPlayers();
+            st.stamBossBar.setVisible(false);
+        }
+    }
+
+    private void resetAirState(MinecraftServer server, ServerPlayer player, MoveState st) {
+        st.airTicks = 0;
+        st.qgStage = 0;
+        st.qgActive = false;
+        st.qgQuickLanding = false;
+        st.noFallDamage = false;
+        st.combatQgLockTicks = 0;
+        VersionCompat.setScore(server, player.getScoreboardName(), "eg.qg_stage", 0);
     }
 
     // =========================================================================
-    // 1. STAMINA AUTO-REGEN & EXHAUSTION ENGINE
+    // 1. NTH PROGRESSIVE STAMINA ENGINE (+ VANILLA SPRINT DRAIN)
     // =========================================================================
     private void tickStamina(MinecraftServer server, ServerPlayer player, MoveState st) {
         st.stamTickCounter++;
@@ -135,15 +165,60 @@ public class MovementPhysicsEngine {
             st.wasExhausted = true;
         }
 
-        if (st.regenDelayTicks > 0) {
-            st.regenDelayTicks--;
+        // Vanilla Sprint Stamina Drain (when not flying, not underwater, not Creative)
+        boolean vanillaSprinting = config.enableVanillaSprintStamina
+                && !player.isCreative()
+                && !player.getAbilities().flying
+                && !player.isInWater()
+                && !player.isSwimming()
+                && player.isSprinting();
+
+        if (vanillaSprinting) {
+            if (st.exhaustTicks > 0 || stam <= 0) {
+                player.setSprinting(false);
+            } else {
+                st.sprintDrainCounter++;
+                st.restStreakTicks = 0;
+                if (st.sprintDrainCounter >= config.sprintStamTickInterval) {
+                    st.sprintDrainCounter = 0;
+                    stam = Math.max(0, stam - 1);
+                    st.regenDelayTicks = Math.max(st.regenDelayTicks, config.stamRegenDelaySprint);
+                    st.fullStamTicks = 0;
+                    if (stam == 0) {
+                        player.setSprinting(false);
+                        st.exhaustTicks = config.stamExhaustTicks;
+                        st.wasExhausted = true;
+                    }
+                }
+            }
+        } else {
+            st.sprintDrainCounter = 0;
         }
 
-        // Smooth stamina regeneration (+28/s base + Nai Luc bonus)
-        if (st.regenDelayTicks <= 0 && stam < stamMax && (st.stamTickCounter % 5 == 0)) {
+        if (st.regenDelayTicks > 0) {
+            st.regenDelayTicks--;
+            st.restStreakTicks = 0;
+            st.regenAccumulator = 0.0;
+        } else if (stam < stamMax && !vanillaSprinting) {
+            // Progressive NTH Stamina Regen Ramp (Phase 1 -> Phase 2 -> Phase 3!)
+            boolean meditating = VersionCompat.getScore(server, name, "eg.auto_cultivate", 0) == 1;
+            st.restStreakTicks = meditating ? 100 : Math.min(120, st.restStreakTicks + 1);
             int sEnd = Math.max(0, VersionCompat.getScore(server, name, "eg.s_end", 0));
-            int regenStep = 7 + (sEnd / 20);
-            stam = Math.min(stamMax, stam + regenStep);
+
+            double ratePerSec;
+            if (st.restStreakTicks >= 80) {
+                ratePerSec = config.stamRegenMaxPerSec + (sEnd / 18.0);
+            } else if (st.restStreakTicks >= 40) {
+                ratePerSec = config.stamRegenMidPerSec + (sEnd / 24.0);
+            } else {
+                ratePerSec = config.stamRegenBasePerSec + (sEnd / 30.0);
+            }
+            st.regenAccumulator += (ratePerSec / 20.0);
+            if (st.regenAccumulator >= 1.0) {
+                int gain = (int) Math.floor(st.regenAccumulator);
+                st.regenAccumulator -= gain;
+                stam = Math.min(stamMax, stam + gain);
+            }
         }
 
         if (st.exhaustTicks > 1) {
@@ -177,14 +252,70 @@ public class MovementPhysicsEngine {
         VersionCompat.setScore(server, name, "eg.stam_regen_d", st.regenDelayTicks);
         VersionCompat.setScore(server, name, "eg.stam_exhaust", st.exhaustTicks);
 
-        if ((hudVisible && (st.stamTickCounter % 2 == 0)) || (!hudVisible && st.wasHudVisible)) {
-            VersionCompat.runAsPlayer(server, player, "function er_core:ui/actionbar_hud");
+        int qgCharge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
+        boolean showTopHud = hudVisible || st.qgActive || qgCharge > 0;
+        if (st.stamTickCounter % 2 == 0 || !showTopHud) {
+            updateTopRightHud(server, player, st, stam, stamMax, qgCharge, showTopHud);
         }
         st.wasHudVisible = hudVisible;
     }
 
+    private void updateTopRightHud(MinecraftServer server, ServerPlayer player, MoveState st,
+                                   int stam, int stamMax, int qgCharge, boolean visible) {
+        if (!visible) {
+            if (st.stamBossBar != null) {
+                st.stamBossBar.removePlayer(player);
+                st.stamBossBar.setVisible(false);
+            }
+            return;
+        }
+        if (st.stamBossBar == null) {
+            st.stamBossBar = new ServerBossEvent(
+                    UUID.randomUUID(),
+                    Component.empty(),
+                    BossEvent.BossBarColor.BLUE,
+                    BossEvent.BossBarOverlay.PROGRESS
+            );
+        }
+
+        int step = Math.max(0, Math.min(12, (int) Math.round((stam * 12.0) / Math.max(1, stamMax))));
+        int style = VersionCompat.getScore(server, player.getScoreboardName(), "eg.stam_style", 0);
+        int row = (st.exhaustTicks > 0) ? 2 : (step <= 4 ? 1 : 0);
+        if (style == 1) row += 3;
+        char glyph = (char) (0xE600 + (row * 16) + step);
+
+        MutableComponent title = Component.empty();
+        if (!VersionCompat.isBedrockPlayer(player)) {
+            Style topFont = VersionCompat.applyFont(Style.EMPTY.withColor(ChatFormatting.WHITE), "er_gen", "stamina_top");
+            title.append(Component.literal("\uE680" + glyph + "\uE681").withStyle(topFont));
+        }
+        ChatFormatting stamCol = (st.exhaustTicks > 0) ? ChatFormatting.RED
+                : (step <= 4 ? ChatFormatting.YELLOW : ChatFormatting.AQUA);
+        title.append(Component.literal("⚡ Thể Lực " + stam + "/" + stamMax).withStyle(stamCol, ChatFormatting.BOLD));
+        if (qgCharge > 0 || st.qgActive) {
+            boolean ready = qgCharge >= config.qgUltimateChargeRequired;
+            title.append(Component.literal(" │ ★ Đại Khinh Công " + buildChargeBar(qgCharge, config.qgUltimateChargeRequired))
+                    .withStyle(ready ? ChatFormatting.GOLD : ChatFormatting.GREEN));
+        }
+
+        float progress = (st.qgActive || qgCharge > 0)
+                ? Math.max(0.0f, Math.min(1.0f, (float) qgCharge / Math.max(1, config.qgUltimateChargeRequired)))
+                : Math.max(0.0f, Math.min(1.0f, (float) stam / Math.max(1, stamMax)));
+        BossEvent.BossBarColor barColor = (st.exhaustTicks > 0) ? BossEvent.BossBarColor.RED
+                : ((qgCharge >= config.qgUltimateChargeRequired) ? BossEvent.BossBarColor.YELLOW
+                : (st.qgActive ? BossEvent.BossBarColor.GREEN : BossEvent.BossBarColor.BLUE));
+
+        st.stamBossBar.setName(title);
+        st.stamBossBar.setColor(barColor);
+        st.stamBossBar.setProgress(progress);
+        st.stamBossBar.setVisible(true);
+        if (!st.stamBossBar.getPlayers().contains(player)) {
+            st.stamBossBar.addPlayer(player);
+        }
+    }
+
     // =========================================================================
-    // 2. 2x / 3x SHIFT 3-ZONE GESTURE ENGINE (20 TPS, RELIABLE)
+    // 2. 2x / 3x SHIFT 3-ZONE GESTURE ENGINE
     // =========================================================================
     private void tickGestures(MinecraftServer server, ServerPlayer player, MoveState st, VersionCompat.PlayerKeys keys) {
         if (st.gestureCooldown > 0) st.gestureCooldown--;
@@ -196,8 +327,7 @@ public class MovementPhysicsEngine {
         boolean movingInput = keys.forward() || keys.backward() || keys.left() || keys.right();
         int dashKeyMode = VersionCompat.getScore(server, name, "eg.dash_key_mode", 0);
 
-        // If actively moving + Tap Shift Dash mode -> do not count as standing gesture
-        boolean allowGesture = !(dashKeyMode == 0 && movingInput && player.onGround());
+        boolean allowGesture = !(dashKeyMode == 0 && movingInput && player.onGround()) && !st.qgActive;
         if (!allowGesture || cultivating) {
             st.gestureTaps = 0;
             st.gestureWindowTicks = 0;
@@ -216,7 +346,6 @@ public class MovementPhysicsEngine {
             st.gestureZone = curZone;
             st.gestureWindowTicks = config.gestureTapWindowTicks;
 
-            // Fire 3x Shift immediately upon reaching 3rd tap!
             if (st.gestureTaps >= 3) {
                 int z = st.gestureZone;
                 st.gestureTaps = 0;
@@ -227,7 +356,6 @@ public class MovementPhysicsEngine {
             }
         }
 
-        // Fire 2x Shift cleanly when window expires at exactly 2 taps
         if (st.gestureWindowTicks == 0 && st.gestureTaps == 2) {
             int z = st.gestureZone;
             st.gestureTaps = 0;
@@ -241,7 +369,6 @@ public class MovementPhysicsEngine {
     private void dispatchGesture(MinecraftServer server, ServerPlayer player, int taps, int zone) {
         String name = player.getScoreboardName();
         if (zone == 1) {
-            // Look Up (-90..-55): Phap Nhan
             if (taps == 3) {
                 VersionCompat.setScore(server, name, "eg_eye", 1);
             } else {
@@ -254,14 +381,12 @@ public class MovementPhysicsEngine {
                 }
             }
         } else if (zone == 2) {
-            // Look Level (-54..54): 2x = Wings 3D | 3x = Combat Mode
             if (taps == 2) {
                 VersionCompat.setScore(server, name, "eg_wings", 1);
             } else {
                 combatEngine.toggleCombatMode(player);
             }
         } else if (zone == 3) {
-            // Look Down (55..90): 2x = Scroll Hub | 3x = Skill Altar UI
             if (taps == 2) {
                 guiBridge.openMenu(player, "hub");
             } else {
@@ -271,12 +396,11 @@ public class MovementPhysicsEngine {
     }
 
     // =========================================================================
-    // 3. DASH (8-WAY) & KHINH CONG (5-STAGE + DAI KHINH CONG + SPECIAL)
+    // 3. DASH (8-WAY), KHINH CONG (OUT vs COMBAT) & WATER WALK
     // =========================================================================
     private void tickMovement(MinecraftServer server, ServerPlayer player, MoveState st, VersionCompat.PlayerKeys keys) {
         String name = player.getScoreboardName();
 
-        // Decrement timers
         if (st.dashCooldown > 0) st.dashCooldown--;
         if (st.dashWindowTicks > 0) {
             st.dashWindowTicks--;
@@ -287,21 +411,41 @@ public class MovementPhysicsEngine {
             st.combatDashWindow--;
             if (st.combatDashWindow == 0) st.combatDashCount = 0;
         }
+        if (st.doubleSpaceWindow > 0) st.doubleSpaceWindow--;
+        if (st.combatQgLockTicks > 0) {
+            st.combatQgLockTicks--;
+            VersionCompat.setScore(server, name, "eg.qg_lock", st.combatQgLockTicks > 0 ? 1 : 0);
+        }
         if (st.qgCooldown > 0) st.qgCooldown--;
         if (st.qgSpecialCooldown > 0) st.qgSpecialCooldown--;
 
-        // Enforce ~0.5s No-Sprint lock after In-Combat Dash
         if (st.noSprintTicks > 0) {
             st.noSprintTicks--;
-            if (player.isSprinting()) {
-                player.setSprinting(false);
-            }
+            if (player.isSprinting()) player.setSprinting(false);
             VersionCompat.setScore(server, name, "eg.nosprint_t", st.noSprintTicks);
         }
 
-        boolean onGround = player.onGround();
+        // Strict underwater/swimming guard: NEVER interfere with vanilla swimming or surface swimming!
+        boolean inWaterOrSwim = player.isInWater() || player.isSwimming() || player.isUnderWater();
+        if (inWaterOrSwim) {
+            if (st.qgActive) {
+                st.qgActive = false;
+                player.removeEffect(MobEffects.SLOW_FALLING);
+            }
+            st.qgQuickLanding = false;
+            st.airTicks = 0;
+            st.qgStage = 0;
+            VersionCompat.setScore(server, name, "eg.qg_stage", 0);
+            st.wasShift = keys.shift();
+            st.wasJump = keys.jump();
+            st.wasSprint = keys.sprint();
+            return;
+        }
 
-        // Handle Fall-Damage Immunity & Landing
+        // Water Walking (Thuy Thuong Phieu): ONLY when sprinting above water surface (never breaks swimming!)
+        boolean waterWalking = tryTickWaterWalk(server, player, st, keys);
+
+        boolean onGround = player.onGround() || waterWalking;
         if (st.noFallDamage) {
             player.resetFallDistance();
         }
@@ -331,7 +475,6 @@ public class MovementPhysicsEngine {
             st.airTicks++;
             st.landingGraceTicks = 0;
 
-            // Maintain smooth Slow Falling glide & passive Dai Khinh Cong charge while in Khinh Cong
             if (st.qgActive && !st.qgQuickLanding) {
                 if (st.airTicks % 10 == 0) {
                     player.addEffect(new MobEffectInstance(
@@ -345,7 +488,7 @@ public class MovementPhysicsEngine {
             }
         }
 
-        // Track Tap-Shift (<= tapShiftMaxTicks on release -> Dash; holding longer -> Sneak!)
+        // Track Tap-Shift
         if (keys.shift()) {
             st.shiftHoldTicks = Math.min(100, st.shiftHoldTicks + 1);
         }
@@ -358,6 +501,7 @@ public class MovementPhysicsEngine {
         boolean movingInput = keys.forward() || keys.backward() || keys.left() || keys.right();
         int dashKeyMode = VersionCompat.getScore(server, name, "eg.dash_key_mode", 0);
         boolean cultivating = VersionCompat.getScore(server, name, "eg.auto_cultivate", 0) == 1;
+        boolean inCombat = VersionCompat.getScore(server, name, "eg.mov_combat", 0) > 0;
 
         boolean dashTriggered = false;
         if (dashKeyMode == 0 && tapShiftReleased && movingInput) {
@@ -369,11 +513,12 @@ public class MovementPhysicsEngine {
         }
 
         boolean jumpEdge = keys.jump() && !st.wasJump;
+        boolean shiftEdge = keys.shift() && !st.wasShift;
 
         if (!cultivating) {
-            // A. Ground 8-way Dash (Combat vs Out-of-Combat)
-            if (dashTriggered && onGround) {
-                boolean inCombat = VersionCompat.getScore(server, name, "eg.mov_combat", 0) > 0;
+            // A. Ground 8-way Dash (with 4-tick ground-grace for Stage 2 & 3 so 3-stage combo NEVER drops!)
+            boolean canGroundDash = onGround || (st.dashWindowTicks > 0 && st.airTicks <= 4 && !st.qgActive);
+            if (dashTriggered && canGroundDash) {
                 if (inCombat) {
                     executeCombatDash(server, player, st, keys);
                 } else {
@@ -381,20 +526,37 @@ public class MovementPhysicsEngine {
                 }
             }
 
-            // B. Special Mid-Air Technique: Hold Shift + Space in air -> Altitude Boost + Reset Stage Chain!
-            if (jumpEdge && !onGround && st.airTicks >= 2 && keys.shift() && st.qgCooldown == 0 && st.qgSpecialCooldown == 0) {
-                executeSpecialAscend(server, player, st);
+            // B. IN-COMBAT KHINH CONG: Double-Space forward leap (0 delay until stamina empty, locks damage skills!)
+            if (inCombat && jumpEdge) {
+                if (st.doubleSpaceWindow > 0) {
+                    st.doubleSpaceWindow = 0;
+                    executeCombatDoubleSpaceLeap(server, player, st);
+                } else {
+                    st.doubleSpaceWindow = config.combatQgDoubleSpaceWindowTicks;
+                }
             }
-            // C. Main 5-Stage Khinh Cong: Space in mid-air (without Shift)
-            else if (jumpEdge && !onGround && st.airTicks >= 2 && !keys.shift() && st.qgCooldown == 0 && st.qgStage < 5) {
-                executeKhinhCongStage(server, player, st);
-            }
+            // C. OUT-OF-COMBAT KHINH CONG
+            else if (!inCombat) {
+                // C1. Ground Launch (Dang Khong): On ground + Look Up (<= -50 deg) + Hold Shift + Space
+                if (jumpEdge && onGround && keys.shift() && player.getXRot() <= -50.0f && st.qgCooldown == 0) {
+                    executeGroundLaunch(server, player, st);
+                }
+                // C2. Mid-Air Space:
+                //     - Look Up (<= -50 deg) + Space -> Special Ascend (Thang Khong: altitude boost + reset chain!)
+                //     - Level / Down (> -50 deg) + Space -> Stages 1..4 (2-Axis Yaw + gentle Y lift) or Stage 5 (Dai Khinh Cong)!
+                else if (jumpEdge && !onGround && st.airTicks >= 2 && st.qgCooldown == 0) {
+                    if (player.getXRot() <= -50.0f && st.qgSpecialCooldown == 0) {
+                        executeSpecialAscend(server, player, st);
+                    } else if (st.qgStage < 5) {
+                        executeKhinhCongStage(server, player, st);
+                    }
+                }
 
-            // D. Quick Land (Dap Nhanh): Tap Shift or Ctrl anytime in mid-air while in Khinh Cong
-            boolean quickLandTrigger = (dashKeyMode == 0 && tapShiftReleased)
-                    || (!keys.shift() && keys.sprint() && !st.wasSprint);
-            if (!onGround && (st.qgActive || st.qgStage > 0) && !st.qgQuickLanding && quickLandTrigger) {
-                executeQuickLand(server, player, st);
+                // C3. Instant Quick Land (Dap Nhanh): Press Shift or Ctrl anytime in mid-air while in Khinh Cong!
+                boolean quickLandTrigger = shiftEdge || (!keys.shift() && keys.sprint() && !st.wasSprint);
+                if (!onGround && (st.qgActive || st.qgStage > 0) && !st.qgQuickLanding && quickLandTrigger) {
+                    executeQuickLand(server, player, st);
+                }
             }
         }
 
@@ -403,13 +565,55 @@ public class MovementPhysicsEngine {
         st.wasSprint = keys.sprint();
     }
 
+    // --- Water Walking (Thuy Thuong Phieu, 0 impact on vanilla swimming!) ---
+    private boolean tryTickWaterWalk(MinecraftServer server, ServerPlayer player, MoveState st, VersionCompat.PlayerKeys keys) {
+        if (!config.enableWaterWalk || keys.shift() || !player.isSprinting() || st.qgQuickLanding) {
+            st.waterWalkDrainCounter = 0;
+            return false;
+        }
+        String name = player.getScoreboardName();
+        int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
+        int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
+        if (exhaust > 0 || stam < 2) {
+            st.waterWalkDrainCounter = 0;
+            return false;
+        }
+        if (!(player.level() instanceof ServerLevel sl)) return false;
+
+        BlockPos below = BlockPos.containing(player.getX(), player.getY() - 0.18, player.getZ());
+        BlockPos body = BlockPos.containing(player.getX(), player.getY() + 0.45, player.getZ());
+        boolean waterBelow = sl.getFluidState(below).is(Fluids.WATER) || sl.getFluidState(below).is(Fluids.FLOWING_WATER);
+        boolean airBody = sl.getFluidState(body).isEmpty();
+        if (!waterBelow || !airBody) {
+            st.waterWalkDrainCounter = 0;
+            return false;
+        }
+
+        Vec3 vel = player.getDeltaMovement();
+        if (vel.y < 0.04) {
+            player.setDeltaMovement(vel.x, 0.04, vel.z);
+            player.hurtMarked = true;
+            player.resetFallDistance();
+        }
+        st.restStreakTicks = 0;
+        st.waterWalkDrainCounter++;
+        if (st.waterWalkDrainCounter >= config.waterWalkStamTickInterval) {
+            st.waterWalkDrainCounter = 0;
+            if (!player.isCreative()) {
+                consumeStamina(server, name, st, stam, 1, config.stamRegenDelaySprint, true);
+            }
+            sl.sendParticles(ParticleTypes.SPLASH, player.getX(), player.getY() + 0.05, player.getZ(), 5, 0.25, 0.05, 0.25, 0.04);
+        }
+        return true;
+    }
+
     // --- Out-of-Combat 3-Stage 8-Way Dash ---
     private void executeOutOfCombatDash(MinecraftServer server, ServerPlayer player, MoveState st, VersionCompat.PlayerKeys keys) {
         if (st.dashCooldown > 0) return;
         String name = player.getScoreboardName();
         int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
         int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
-        if (exhaust > 0 || stam < 8) {
+        if (exhaust > 0 || stam < 6) {
             playSound(player, SoundEvents.VILLAGER_NO, 0.55f, 0.8f);
             return;
         }
@@ -450,7 +654,13 @@ public class MovementPhysicsEngine {
         st.dashCooldown = delay;
         VersionCompat.setScore(server, name, "eg.dash_stage", nextStage);
 
-        // Distinct VFX & feel per stage
+        String stageLabel = switch (nextStage) {
+            case 2 -> "✦ [Liên Bộ · 2/3]";
+            case 3 -> "★ [Đột Bộ · 3/3]";
+            default -> "✦ [Khởi Bộ · 1/3]";
+        };
+        VersionCompat.sendActionBar(player, Component.literal(stageLabel).withStyle(nextStage == 3 ? ChatFormatting.GOLD : ChatFormatting.AQUA));
+
         if (player.level() instanceof ServerLevel sl) {
             if (nextStage == 1) {
                 sl.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BREEZE_SLIDE, SoundSource.PLAYERS, 0.8f, 1.3f);
@@ -460,13 +670,13 @@ public class MovementPhysicsEngine {
                 sl.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + 0.6, player.getZ(), 12, 0.35, 0.25, 0.35, 0.05);
             } else {
                 sl.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BREEZE_JUMP, SoundSource.PLAYERS, 0.95f, 1.55f);
-                sl.sendParticles(ParticleTypes.ENCHANT, player.getX(), player.getY() + 0.8, player.getZ(), 22, 0.5, 0.4, 0.5, 0.25);
+                sl.sendParticles(ParticleTypes.ENCHANT, player.getX(), player.getY() + 0.8, player.getZ(), 24, 0.5, 0.4, 0.5, 0.25);
                 sl.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.2, player.getZ(), 14, 0.4, 0.15, 0.4, 0.06);
             }
         }
     }
 
-    // --- In-Combat 8-Way Dash (Shorter, 0.5s No-Sprint, Max 2 Consecutive -> Cooldown) ---
+    // --- In-Combat 8-Way Dash ---
     private void executeCombatDash(MinecraftServer server, ServerPlayer player, MoveState st, VersionCompat.PlayerKeys keys) {
         if (st.combatDashCooldown > 0) {
             playSound(player, SoundEvents.VILLAGER_NO, 0.45f, 0.9f);
@@ -485,14 +695,12 @@ public class MovementPhysicsEngine {
         player.hurtMarked = true;
         player.resetFallDistance();
 
-        // ~0.5s No-Sprint Lock
         player.setSprinting(false);
         st.noSprintTicks = config.dashCombatNoSprintTicks;
         VersionCompat.setScore(server, name, "eg.nosprint_t", st.noSprintTicks);
 
         consumeStamina(server, name, st, stam, config.dashCombatStam, config.stamRegenDelayDash, false);
 
-        // Max 2 consecutive dashes then cooldown
         st.combatDashCount++;
         if (st.combatDashCount >= config.dashCombatMaxConsecutive) {
             st.combatDashCount = 0;
@@ -511,25 +719,89 @@ public class MovementPhysicsEngine {
         }
     }
 
-    // --- 5-Stage Look-Direction Khinh Cong (+ Stage 5 Dai Khinh Cong Charge Gate) ---
+    // --- In-Combat Khinh Cong (NTH Double-Space Forward Leap, 0 delay until stamina empty, locks damage skills!) ---
+    private void executeCombatDoubleSpaceLeap(MinecraftServer server, ServerPlayer player, MoveState st) {
+        String name = player.getScoreboardName();
+        int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
+        if (stam < config.combatQgStamCost) {
+            playSound(player, SoundEvents.VILLAGER_NO, 0.55f, 0.8f);
+            return;
+        }
+
+        // 2-Axis Horizontal Yaw direction (never dives into ground!)
+        Vec3 hFwd = computeHorizontalYawForward(player);
+        player.setDeltaMovement(hFwd.x * config.combatQgFwdBoost, config.combatQgUpBoost, hFwd.z * config.combatQgFwdBoost);
+        player.hurtMarked = true;
+        player.resetFallDistance();
+        st.noFallDamage = true;
+
+        // Lock damage skills while leaping!
+        st.combatQgLockTicks = config.combatQgSkillLockTicks;
+        VersionCompat.setScore(server, name, "eg.qg_lock", 1);
+
+        consumeStamina(server, name, st, stam, config.combatQgStamCost, config.stamRegenDelayQg, false);
+
+        if (player.level() instanceof ServerLevel sl) {
+            sl.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BREEZE_JUMP, SoundSource.PLAYERS, 0.9f, 1.45f);
+            sl.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.2, player.getZ(), 14, 0.4, 0.15, 0.4, 0.06);
+            sl.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + 0.5, player.getZ(), 10, 0.3, 0.2, 0.3, 0.05);
+        }
+    }
+
+    // --- Ground Launch (Dang Khong): Ground + Look Up + Hold Shift + Space ---
+    private void executeGroundLaunch(MinecraftServer server, ServerPlayer player, MoveState st) {
+        String name = player.getScoreboardName();
+        int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
+        int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
+        if (exhaust > 0 || stam < config.qgLaunchStam) {
+            playSound(player, SoundEvents.VILLAGER_NO, 0.55f, 0.8f);
+            return;
+        }
+        int wingsOn = VersionCompat.getScore(server, name, "eg.wings_on", 0);
+        double boostMult = (wingsOn == 1) ? config.qgWingBoostMult : 1.0;
+
+        Vec3 hFwd = computeHorizontalYawForward(player);
+        player.setDeltaMovement(hFwd.x * config.qgLaunchFwdBoost * boostMult, config.qgLaunchUpBoost * boostMult, hFwd.z * config.qgLaunchFwdBoost * boostMult);
+        player.hurtMarked = true;
+        player.resetFallDistance();
+
+        st.qgStage = 0;
+        st.qgCooldown = config.qgCooldownTicks;
+        st.qgActive = true;
+        st.qgQuickLanding = false;
+        st.noFallDamage = true;
+
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, config.qgSlowFallRefreshTicks, 0, true, false, false));
+        consumeStamina(server, name, st, stam, config.qgLaunchStam, config.stamRegenDelayQg, true);
+        int chg = addQgCharge(server, name, config.qgSpecialChargeGain);
+
+        VersionCompat.sendActionBar(player,
+                Component.literal("✦ [Đằng Không] Khởi Khinh Công! " + buildChargeBar(chg, config.qgUltimateChargeRequired))
+                        .withStyle(ChatFormatting.AQUA));
+        if (player.level() instanceof ServerLevel sl) {
+            sl.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BREEZE_JUMP, SoundSource.PLAYERS, 0.95f, 1.35f);
+            sl.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.1, player.getZ(), 18, 0.65, 0.12, 0.65, 0.08);
+        }
+    }
+
+    // --- Out-of-Combat 5-Stage Khinh Cong (2-Axis Horizontal Yaw + Gentle Y Lift + Stage 5 Dai Khinh Cong) ---
     private void executeKhinhCongStage(MinecraftServer server, ServerPlayer player, MoveState st) {
         String name = player.getScoreboardName();
         int nextStage = st.qgStage + 1;
         int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
         int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
-        if (exhaust > 0 || stam < 8) {
+        if (exhaust > 0 || stam < 6) {
             playSound(player, SoundEvents.VILLAGER_NO, 0.55f, 0.8f);
             return;
         }
 
-        // Stage 5 Gate: Dai Khinh Cong requires full charge points!
         if (nextStage == 5) {
             int charge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
             if (charge < config.qgUltimateChargeRequired) {
                 playSound(player, SoundEvents.VILLAGER_NO, 0.6f, 0.85f);
                 VersionCompat.sendActionBar(player,
-                        Component.literal("✦ [Đại Khinh Công] Tích điểm: " + charge + "/" + config.qgUltimateChargeRequired
-                                        + " (Giữ Shift+Space Thăng Không để nạp thêm!)")
+                        Component.literal("✦ [Đại Khinh Công] " + buildChargeBar(charge, config.qgUltimateChargeRequired)
+                                        + " — Nhìn lên trời + Space để nạp thêm!")
                                 .withStyle(ChatFormatting.YELLOW));
                 return;
             }
@@ -572,13 +844,9 @@ public class MovementPhysicsEngine {
         int qiCost = (int) Math.round(rawQi * costMult);
         if (!consumeQiIfRequired(server, player, qiCost)) return;
 
-        // Guide strictly along Look Vector (Yaw + Pitch) with smooth vertical lift
-        Vec3 look = player.getLookAngle();
-        double vx = look.x * fwdBoost;
-        double vz = look.z * fwdBoost;
-        double vy = Math.max(upBoost * 0.55, look.y * fwdBoost * 0.65 + upBoost * 0.72);
-
-        player.setDeltaMovement(vx, vy, vz);
+        // Strictly 2-Axis Horizontal Yaw (X/Z) + gentle upward lift so looking down NEVER slams into ground!
+        Vec3 hFwd = computeHorizontalYawForward(player);
+        player.setDeltaMovement(hFwd.x * fwdBoost, upBoost, hFwd.z * fwdBoost);
         player.hurtMarked = true;
         player.resetFallDistance();
 
@@ -588,14 +856,11 @@ public class MovementPhysicsEngine {
         st.qgQuickLanding = false;
         st.noFallDamage = true;
 
-        // Smooth Slow Falling glide
-        player.addEffect(new MobEffectInstance(
-                MobEffects.SLOW_FALLING, config.qgSlowFallRefreshTicks, 0, true, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, config.qgSlowFallRefreshTicks, 0, true, false, false));
 
         consumeStamina(server, name, st, stam, stamCost, config.stamRegenDelayQg, true);
         VersionCompat.setScore(server, name, "eg.qg_stage", st.qgStage);
 
-        // Charge management: Stage 1..4 add charge; Stage 5 consumes charge!
         if (nextStage < 5) {
             int newCharge = addQgCharge(server, name, config.qgChargePerStage);
             String stageName = switch (nextStage) {
@@ -604,10 +869,10 @@ public class MovementPhysicsEngine {
                 case 4 -> "Phá Vân";
                 default -> "Đạp Hư";
             };
-            String readyHint = (newCharge >= config.qgUltimateChargeRequired) ? " · ★ ĐẠI KHINH CÔNG SẴN SÀNG!" : "";
+            String readyHint = (newCharge >= config.qgUltimateChargeRequired) ? " · ★ BẤM SPACE TUNG ĐẠI KHINH CÔNG!" : "";
             VersionCompat.sendActionBar(player,
-                    Component.literal("✦ [Khinh Công " + nextStage + "/5 · " + stageName + "] Tích Khí: "
-                                    + newCharge + "/" + config.qgUltimateChargeRequired + readyHint)
+                    Component.literal("✦ [Khinh Công " + nextStage + "/5 · " + stageName + "] "
+                                    + buildChargeBar(newCharge, config.qgUltimateChargeRequired) + readyHint)
                             .withStyle(newCharge >= config.qgUltimateChargeRequired ? ChatFormatting.GOLD : ChatFormatting.AQUA));
         } else {
             VersionCompat.setScore(server, name, "eg.qg_charge", 0);
@@ -616,7 +881,6 @@ public class MovementPhysicsEngine {
                             .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
         }
 
-        // Distinct VFX per stage
         if (player.level() instanceof ServerLevel sl) {
             if (nextStage == 5) {
                 sl.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 1.35f);
@@ -631,12 +895,12 @@ public class MovementPhysicsEngine {
         }
     }
 
-    // --- Special Mid-Air Technique: Thang Khong (Shift + Space in air -> Altitude Boost + Reset Chain!) ---
+    // --- Special Mid-Air Technique: Look Up (-50 deg) + Space -> Altitude Boost + Reset Chain! ---
     private void executeSpecialAscend(MinecraftServer server, ServerPlayer player, MoveState st) {
         String name = player.getScoreboardName();
         int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
         int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
-        if (exhaust > 0 || stam < 8) {
+        if (exhaust > 0 || stam < 6) {
             playSound(player, SoundEvents.VILLAGER_NO, 0.55f, 0.8f);
             return;
         }
@@ -649,16 +913,11 @@ public class MovementPhysicsEngine {
         int qiCost = (int) Math.round(config.qgSpecialQi * costMult);
         if (!consumeQiIfRequired(server, player, qiCost)) return;
 
-        Vec3 look = player.getLookAngle();
-        double hLen = Math.sqrt(look.x * look.x + look.z * look.z);
-        double fx = hLen > 1e-4 ? (look.x / hLen) : 0.0;
-        double fz = hLen > 1e-4 ? (look.z / hLen) : 0.0;
-
-        player.setDeltaMovement(fx * config.qgSpecialFwdBoost * boostMult, config.qgSpecialUpBoost * boostMult, fz * config.qgSpecialFwdBoost * boostMult);
+        Vec3 hFwd = computeHorizontalYawForward(player);
+        player.setDeltaMovement(hFwd.x * config.qgSpecialFwdBoost * boostMult, config.qgSpecialUpBoost * boostMult, hFwd.z * config.qgSpecialFwdBoost * boostMult);
         player.hurtMarked = true;
         player.resetFallDistance();
 
-        // Reset stage chain to 0 so player can weave Stages 1..4 again & extend airtime!
         st.qgStage = 0;
         st.qgCooldown = config.qgCooldownTicks;
         st.qgSpecialCooldown = config.qgSpecialCooldownTicks;
@@ -666,16 +925,14 @@ public class MovementPhysicsEngine {
         st.qgQuickLanding = false;
         st.noFallDamage = true;
 
-        player.addEffect(new MobEffectInstance(
-                MobEffects.SLOW_FALLING, config.qgSlowFallRefreshTicks, 0, true, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, config.qgSlowFallRefreshTicks, 0, true, false, false));
 
         consumeStamina(server, name, st, stam, stamCost, config.stamRegenDelayQg, true);
         int newCharge = addQgCharge(server, name, config.qgSpecialChargeGain);
         VersionCompat.setScore(server, name, "eg.qg_stage", 0);
 
         VersionCompat.sendActionBar(player,
-                Component.literal("⚡ [Thăng Không · Đạp Khí] Làm mới chuỗi Khinh Công! (Tích Khí: "
-                                + newCharge + "/" + config.qgUltimateChargeRequired + ")")
+                Component.literal("⚡ [Thăng Không] Làm mới chuỗi! " + buildChargeBar(newCharge, config.qgUltimateChargeRequired))
                         .withStyle(ChatFormatting.GREEN));
 
         if (player.level() instanceof ServerLevel sl) {
@@ -685,7 +942,7 @@ public class MovementPhysicsEngine {
         }
     }
 
-    // --- Instant Quick Land (Dap Nhanh, 0 Fall Damage) ---
+    // --- Instant Quick Land (0 Fall Damage) ---
     private void executeQuickLand(MinecraftServer server, ServerPlayer player, MoveState st) {
         player.removeEffect(MobEffects.SLOW_FALLING);
         player.setDeltaMovement(0.0, config.qgQuickLandVy, 0.0);
@@ -713,6 +970,11 @@ public class MovementPhysicsEngine {
     // =========================================================================
     // HELPERS
     // =========================================================================
+    private Vec3 computeHorizontalYawForward(ServerPlayer player) {
+        double yawRad = Math.toRadians(player.getYRot());
+        return new Vec3(-Math.sin(yawRad), 0.0, Math.cos(yawRad));
+    }
+
     private Vec3 compute8WayUnitVector(ServerPlayer player, VersionCompat.PlayerKeys keys) {
         double fwd = (keys.forward() ? 1.0 : 0.0) - (keys.backward() ? 1.0 : 0.0);
         double strafe = (keys.left() ? 1.0 : 0.0) - (keys.right() ? 1.0 : 0.0);
@@ -725,6 +987,14 @@ public class MovementPhysicsEngine {
         double vz = (cos * fwd + sin * strafe);
         double len = Math.sqrt(vx * vx + vz * vz);
         return len > 1e-4 ? new Vec3(vx / len, 0.0, vz / len) : new Vec3(0.0, 0.0, 1.0);
+    }
+
+    private String buildChargeBar(int cur, int max) {
+        int filled = (int) Math.round(Math.min(1.0, (double) cur / Math.max(1, max)) * 5.0);
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < 5; i++) sb.append(i < filled ? "◆" : "◇");
+        sb.append(" ").append(cur).append("/").append(max).append("]");
+        return sb.toString();
     }
 
     private boolean consumeQiIfRequired(MinecraftServer server, ServerPlayer player, int qiCost) {
@@ -745,6 +1015,8 @@ public class MovementPhysicsEngine {
                                 int currentStam, int cost, int regenDelay, boolean canExhaust) {
         int rem = Math.max(0, currentStam - cost);
         st.regenDelayTicks = regenDelay;
+        st.restStreakTicks = 0;
+        st.regenAccumulator = 0.0;
         st.fullStamTicks = 0;
         VersionCompat.setScore(server, name, "eg.stam", rem);
         VersionCompat.setScore(server, name, "eg.stam_regen_d", regenDelay);

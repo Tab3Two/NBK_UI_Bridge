@@ -2,6 +2,7 @@ package com.nbk.uibridge;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
@@ -26,20 +27,25 @@ import net.minecraft.world.item.component.ItemLore;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Wave 3C + Full Scroll Hub v1.3 (Full-90-Slot Live Refresh Canvas).
- * - Replaces all legacy /trigger chat menus with seamless Xuanhuan Ink-Wash Scroll pages:
- *     * hub       : Trung Tam Tu Tien (all core actions + context Admin Test)
- *     * stats     : Ho So & Cong Diem Ngu Duy (+1 / +5 live refresh)
- *     * wings_eye : Canh 3D (5 forms) & Phap Nhan (Toggle / Attack / Glow)
- *     * settings  : Cai Dat Than Phap, The Luc, Ho Dao & Cam Nang
- *     * admin     : Bang Test Nhanh & Bao Kho (Creative / tag nbk_admin only)
+ * Wave 3C + Full Scroll Hub v1.4 (In-Place Transitions · Zero Border Overlap · Recessed Slot Frames).
+ * - All bottom navigation buttons sit cleanly inside row 8 (slots 72..80), never overlapping scroll border!
+ * - Switching between Hub / Cultivation / Wings & Eye / Settings / Admin refreshes the SAME open screen in-place!
+ * - Live toggles run immediately & refresh the scroll in-place without closing the Hub!
  */
 public class VirtualGuiBridge {
     private static final Identifier TOOLTIP_SCROLL = Identifier.fromNamespaceAndPath("er_gen", "nbk_scroll");
     private static final String PUA_SCROLL_HUB   = "\uE582\uE507\uE583";
     private static final String PUA_SCROLL_STATS = "\uE582\uE508\uE583";
+    private static final Set<String> COMPOSITE_FRAMED_ICONS = Set.of(
+            "nether_star", "book", "experience_bottle", "blaze_powder", "redstone", "elytra", "ender_eye",
+            "diamond_sword", "lead", "emerald", "gold_ingot", "writable_book", "clock", "compass",
+            "feather", "barrier", "oak_door", "heart_of_the_sea", "water_bucket", "apple", "iron_sword",
+            "netherite_sword", "golden_chestplate", "slime_ball", "arrow", "gold_nugget", "amethyst_shard",
+            "diamond", "redstone_torch"
+    );
 
     private final BridgeConfig config;
 
@@ -66,6 +72,7 @@ public class VirtualGuiBridge {
                     case 3 -> openMenu(player, "wings_eye");
                     case 4 -> openMenu(player, "settings");
                     case 5 -> openMenu(player, "admin");
+                    case 6 -> openMenu(player, "cultivation");
                     default -> openMenu(player, "hub");
                 }
             }
@@ -76,14 +83,15 @@ public class VirtualGuiBridge {
         if (!config.enableVirtualGui || player == null) return;
         switch (menuId.toLowerCase()) {
             case "stats", "5d", "nguduy" -> openStatsScroll(player);
-            case "wings", "eye", "wings_eye" -> openWingsEyeScroll(player);
-            case "settings", "config" -> openSettingsScroll(player);
-            case "admin", "test" -> openAdminScroll(player);
+            case "wings", "eye", "wings_eye" -> openHubCanvasPage(player, "wings_eye");
+            case "settings", "config" -> openHubCanvasPage(player, "settings");
+            case "admin", "test" -> openHubCanvasPage(player, "admin");
+            case "cultivation", "break" -> openHubCanvasPage(player, "cultivation");
             case "shop" -> runDatapackCmd(player, "trigger eg_exchange set 1");
             case "auction" -> runDatapackCmd(player, "trigger eg_exchange set 4");
             case "bag" -> runDatapackCmd(player, "trigger eg_bag set 1");
             case "skills" -> runDatapackCmd(player, "trigger eg_skills set 1");
-            default -> openHubScroll(player);
+            default -> openHubCanvasPage(player, "hub");
         }
     }
 
@@ -99,13 +107,10 @@ public class VirtualGuiBridge {
         return player.isCreative() || VersionCompat.hasTag(player, "nbk_admin");
     }
 
-    // =========================================================================
-    // PAGE 1: TRUNG TAM TU TIEN (HUB CHINH)
-    // =========================================================================
-    private void openHubScroll(ServerPlayer player) {
+    private void openHubCanvasPage(ServerPlayer player, String page) {
         SimpleContainer inv = new SimpleContainer(90);
         Map<Integer, Runnable> actions = new HashMap<>();
-        populateHubScroll(player, inv, actions);
+        renderHubCanvas(player, inv, actions, page);
 
         Component title = buildScrollTitle(player, PUA_SCROLL_HUB, "✦ TRUNG TÂM TU TIÊN");
         player.openMenu(new SimpleMenuProvider(
@@ -114,6 +119,38 @@ public class VirtualGuiBridge {
         ));
     }
 
+    private void switchInPlace(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions, String page) {
+        playClick(player, 1.35f);
+        renderHubCanvas(player, inv, actions, page);
+        player.containerMenu.broadcastChanges();
+    }
+
+    private void runAndRefreshInPlace(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions,
+                                      String cmd, String page) {
+        playClick(player, 1.5f);
+        runDatapackCmd(player, cmd);
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        server.execute(() -> {
+            renderHubCanvas(player, inv, actions, page);
+            if (player.containerMenu != null) {
+                player.containerMenu.broadcastChanges();
+            }
+        });
+    }
+
+    private void renderHubCanvas(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions, String page) {
+        switch (page) {
+            case "wings_eye" -> populateWingsEyeScroll(player, inv, actions);
+            case "settings" -> populateSettingsScroll(player, inv, actions);
+            case "admin" -> populateAdminScroll(player, inv, actions);
+            case "cultivation" -> populateCultivationScroll(player, inv, actions);
+            default -> populateHubScroll(player, inv, actions);
+        }
+    }
+
+    // =========================================================================
+    // PAGE 1: TRUNG TAM TU TIEN (HUB CHINH)
+    // =========================================================================
     private void populateHubScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
         inv.clearContent();
         actions.clear();
@@ -138,57 +175,54 @@ public class VirtualGuiBridge {
                 ),
                 () -> openStatsScroll(player));
 
-        // Left Column (slots 11, 20, 29, 38)
+        // Left Column (11, 20, 29, 38)
         putBtn(inv, actions, 11, Items.BOOK, "📊 Hồ Sơ & Cộng Điểm Ngũ Duy", ChatFormatting.GREEN,
                 List.of(
-                        lore("Xem đầy đủ 18 Chỉ Số Thực Tế", ChatFormatting.GRAY),
+                        lore("Xem đầy đủ 18 Chỉ Số Thực Tế & Tu Vi Dư", ChatFormatting.GRAY),
                         lore("Cộng nhanh [+1] / [+5] Ngũ Duy tại chỗ!", ChatFormatting.YELLOW),
                         lore("▶ Đang có " + pts + " Điểm Tiềm Năng", pts > 0 ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
                 ),
                 () -> openStatsScroll(player));
 
-        putBtn(inv, actions, 20, Items.EXPERIENCE_BOTTLE, "⚡ Cảnh Giới & Đột Phá", ChatFormatting.GOLD,
+        putBtn(inv, actions, 20, Items.EXPERIENCE_BOTTLE, "⚡ Tu Luyện, Đột Phá & Áp Chế", ChatFormatting.GOLD,
                 List.of(
-                        lore("Đột phá bình cảnh khi Tu Vi đạt 100%", ChatFormatting.GRAY),
-                        lore("Mở trang Đột Phá / Áp Chế Đạo Cơ", ChatFormatting.AQUA)
+                        lore("Mở trang Tu Luyện ngay trên Cuộn Tranh!", ChatFormatting.YELLOW),
+                        lore("Ngồi Thiền · Đột Phá · Đột Phá Nhanh · Áp Chế", ChatFormatting.AQUA)
                 ),
-                () -> closeAndRun(player, "trigger eg_break set 1"));
+                () -> switchInPlace(player, inv, actions, "cultivation"));
 
         putBtn(inv, actions, 29, Items.BLAZE_POWDER, "✦ Đài Công Pháp & Chiêu Thức", ChatFormatting.GOLD,
                 List.of(lore("Quản lý 5 Ô Chiêu Thức & Học Công Pháp", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_skills set 1"));
 
-        putBtn(inv, actions, 38, Items.REDSTONE, "🩸 Huyết Mạch & Pháp Nhãn", ChatFormatting.RED,
-                List.of(
-                        lore("Mở Huyết Mạch Tiên Thiên", ChatFormatting.GRAY),
-                        lore("(Cánh 3D & Pháp Nhãn nằm ở nút Cánh bên dưới)", ChatFormatting.DARK_GRAY)
-                ),
+        putBtn(inv, actions, 38, Items.REDSTONE, "🩸 Huyết Mạch Tiên Thiên", ChatFormatting.RED,
+                List.of(lore("Xem thông tin & kỹ năng Huyết Mạch", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_bloodline set 1"));
 
-        // Center Column (slots 13, 22, 31, 40)
-        putBtn(inv, actions, 13, Items.HEART_OF_THE_SEA, "☯ Áp Chế Đạo Cơ Hoàn Mỹ", ChatFormatting.AQUA,
-                List.of(lore("Nén tu vi củng cố Đạo Cơ trước khi Đột Phá", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_suppress set 1"));
+        // Center Column (13, 22, 31, 40)
+        putBtn(inv, actions, 13, Items.ELYTRA, "🪽 Cánh 3D & 👁 Pháp Nhãn", ChatFormatting.AQUA,
+                List.of(
+                        lore("Mở ngay trên Cuộn Tranh (không đóng Hub!)", ChatFormatting.YELLOW),
+                        lore("Chọn 5 Hệ Cánh 3D · Bật/Tắt Pháp Nhãn & Thần Thức", ChatFormatting.LIGHT_PURPLE)
+                ),
+                () -> switchInPlace(player, inv, actions, "wings_eye"));
 
-        putBtn(inv, actions, 22, Items.ENDER_EYE, "🧘 Ngồi Thiền / Thu Công", ChatFormatting.GREEN,
-                List.of(lore("Tọa thiền hấp thu linh khí (+2/s · Động Phủ x2)", ChatFormatting.GRAY)),
+        putBtn(inv, actions, 22, Items.ENDER_EYE, "🧘 Ngồi Thiền / Thu Công Nhanh", ChatFormatting.GREEN,
+                List.of(lore("Bắt đầu hoặc Thu Công tọa thiền ngay", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_cultivate set 1"));
 
-        putBtn(inv, actions, 31, Items.ELYTRA, "🪽 Cánh 3D & 👁 Pháp Nhãn", ChatFormatting.AQUA,
-                List.of(
-                        lore("Chọn trực tiếp 5 Hệ Cánh 3D ngay trên Cuộn Tranh", ChatFormatting.YELLOW),
-                        lore("Bật/Tắt Pháp Nhãn, Thần Thức Công Kích & Viền Soi", ChatFormatting.LIGHT_PURPLE)
-                ),
-                () -> openWingsEyeScroll(player));
+        putBtn(inv, actions, 31, Items.DIAMOND_SWORD, "⚔ Bật/Tắt Chế Độ Chiến Đấu", ChatFormatting.YELLOW,
+                List.of(lore("Chuyển đổi Thanh Skill (5–9) & Combo Chuột L/R", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "nbkbridge skill toggle", "hub"));
 
         putBtn(inv, actions, 40, Items.CHEST, "🎒 Nhẫn Trữ Vật Không Gian", ChatFormatting.LIGHT_PURPLE,
                 List.of(lore("Mở Kho Nhẫn Trữ Vật (từ xa mọi nơi)", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_bag set 1"));
 
-        // Right Column (slots 15, 24, 33, 42)
+        // Right Column (15, 24, 33, 42)
         putBtn(inv, actions, 15, Items.LEAD, "🦊 Gọi / Thu Linh Thú 3D", ChatFormatting.AQUA,
                 List.of(lore("Triệu hồi hoặc thu hồi Bạn Đồng Hành 3D", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_pet set 1"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 1", "hub"));
 
         putBtn(inv, actions, 24, Items.EMERALD, "⚖ Chợ Vạn Bảo Các", ChatFormatting.GREEN,
                 List.of(lore("Mở Chợ Liên Giới & Sàn Giao Dịch P2P", ChatFormatting.GRAY)),
@@ -202,39 +236,36 @@ public class VirtualGuiBridge {
                 List.of(lore("Mở bảng 5 Ô Trang Bị Khí Hải 3D", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_equip set 1"));
 
-        // Lower Scroll Utility Row (slots 64..70)
-        putBtn(inv, actions, 64, Items.DIAMOND_SWORD, "⚔ Chế Độ Chiến Đấu", ChatFormatting.YELLOW,
-                List.of(lore("Bật/Tắt Thanh Skill (5–9) & Combo Chuột L/R", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "nbkbridge skill toggle"));
-
-        putBtn(inv, actions, 65, Items.WRITABLE_BOOK, "🏛 Tông Môn & Truyền Tin", ChatFormatting.GOLD,
+        // Lower Scroll Row 7 (slots 64..70 — safely inside parchment, NEVER overlapping bottom border!)
+        putBtn(inv, actions, 64, Items.WRITABLE_BOOK, "🏛 Tông Môn & Bang Hội", ChatFormatting.GOLD,
                 List.of(lore("Mở giao diện Tông Môn / Bang Hội", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_sect set 10"));
 
-        putBtn(inv, actions, 66, Items.COMPASS, "⚙ Cài Đặt Thân Pháp & Sách", ChatFormatting.AQUA,
-                List.of(
-                        lore("Đổi Phím Lướt, Kiểu Stamina, Hộ Đạo", ChatFormatting.GRAY),
-                        lore("Nhận lại Sách Tân Thủ & Sách Nghề", ChatFormatting.YELLOW)
-                ),
-                () -> openSettingsScroll(player));
-
-        if (isAdminPlayer(player)) {
-            putBtn(inv, actions, 67, Items.BEACON, "🛠 Bảng Test & Bảo Khố (Admin)", ChatFormatting.GOLD,
-                    List.of(lore("Mở toàn bộ công cụ Test & Bảo Khố 3D trên Cuộn Tranh", ChatFormatting.YELLOW)),
-                    () -> openAdminScroll(player));
-        } else {
-            putBtn(inv, actions, 67, Items.FEATHER, "⚡ Đổi Phím Lướt Nhanh", ChatFormatting.AQUA,
-                    List.of(lore("Xoay: Tap Shift (Mặc định) / Ctrl Hold / Toggle", ChatFormatting.GRAY)),
-                    () -> closeAndRun(player, "trigger eg_stam set 2"));
-        }
-
-        putBtn(inv, actions, 68, Items.CLOCK, "✉ Truyền Tin Thần Thức", ChatFormatting.LIGHT_PURPLE,
+        putBtn(inv, actions, 65, Items.CLOCK, "✉ Truyền Tin Thần Thức", ChatFormatting.LIGHT_PURPLE,
                 List.of(lore("Gửi tin nhắn riêng tới đạo hữu", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_msg set 1"));
 
+        putBtn(inv, actions, 66, Items.COMPASS, "⚙ Cài Đặt Thân Pháp & Sách", ChatFormatting.AQUA,
+                List.of(lore("Mở ngay trên Cuộn Tranh (không đóng Hub!)", ChatFormatting.YELLOW)),
+                () -> switchInPlace(player, inv, actions, "settings"));
+
+        if (isAdminPlayer(player)) {
+            putBtn(inv, actions, 67, Items.BEACON, "🛠 Bảng Test & Bảo Khố (Admin)", ChatFormatting.GOLD,
+                    List.of(lore("Mở Bảng Test Admin ngay trên Cuộn Tranh", ChatFormatting.YELLOW)),
+                    () -> switchInPlace(player, inv, actions, "admin"));
+        } else {
+            putBtn(inv, actions, 67, Items.FEATHER, "⚡ Đổi Phím Lướt Nhanh", ChatFormatting.AQUA,
+                    List.of(lore("Xoay: Tap Shift / Ctrl Hold / Toggle", ChatFormatting.GRAY)),
+                    () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_stam set 2", "hub"));
+        }
+
+        putBtn(inv, actions, 68, Items.BOOK, "📘 Nhận Sách Tân Thủ", ChatFormatting.GREEN,
+                List.of(lore("Nhận lại Cẩm Nang Tu Tiên mới nhất", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_menu set 6", "hub"));
+
         putBtn(inv, actions, 69, Items.BARRIER, "🧹 Dọn Hiệu Ứng VFX", ChatFormatting.RED,
                 List.of(lore("Xóa toàn bộ hạt/display rác tối ưu FPS", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_clearvfx set 1"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_clearvfx set 1", "hub"));
 
         putBtn(inv, actions, 70, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
                 List.of(lore("Đóng giao diện & trả lại túi đồ", ChatFormatting.GRAY)),
@@ -242,7 +273,66 @@ public class VirtualGuiBridge {
     }
 
     // =========================================================================
-    // PAGE 2: HO SO & CONG DIEM NGU DUY (LIVE REFRESH)
+    // PAGE 2: TU LUYEN, DOT PHA & AP CHE (IN-PLACE!)
+    // =========================================================================
+    private void populateCultivationScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
+
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        String name = player.getScoreboardName();
+        int step = VersionCompat.getScore(server, name, "eg.step_1", 1);
+        int realm = VersionCompat.getScore(server, name, "eg.realm_1", 1);
+        int exp = VersionCompat.getScore(server, name, "eg.exp_1", 0);
+        int expMax = VersionCompat.getScore(server, name, "eg.exp_max_1", 100);
+        int supOn = VersionCompat.getScore(server, name, "eg.suppress_realm", 0);
+        int supExp = VersionCompat.getScore(server, name, "eg.sup_exp", 0);
+        int fs = VersionCompat.getScore(server, name, "eg.foundation_stability", 100);
+
+        putBtn(inv, actions, 4, Items.NETHER_STAR, "☯ CẢNH GIỚI & ĐẠO CƠ", ChatFormatting.GOLD,
+                List.of(
+                        lore("Cảnh Giới: Bước " + step + " · Cấp " + realm, ChatFormatting.AQUA),
+                        lore("Tu Vi: " + exp + " / " + expMax + " │ Tu Vi Dư: +" + supExp, ChatFormatting.GREEN),
+                        lore("Đạo Cơ: " + fs + "% │ Áp Chế: " + (supOn == 1 ? "ĐANG BẬT" : "TẮT"), ChatFormatting.YELLOW)
+                ), null);
+
+        putBtn(inv, actions, 20, Items.ENDER_EYE, "🧘 Ngồi Thiền / Thu Công", ChatFormatting.GREEN,
+                List.of(lore("Bắt đầu tọa thiền hấp thu linh khí", ChatFormatting.GRAY)),
+                () -> closeAndRun(player, "trigger eg_cultivate set 1"));
+
+        putBtn(inv, actions, 22, Items.EXPERIENCE_BOTTLE, "⚡ Đột Phá Cảnh Giới", ChatFormatting.GOLD,
+                List.of(
+                        lore("Đột phá bình cảnh khi Tu Vi đạt 100%", ChatFormatting.GRAY),
+                        lore("Đại Bình Cảnh sẽ mở 7 Con Đường Đột Phá", ChatFormatting.YELLOW)
+                ),
+                () -> closeAndRun(player, "trigger eg_break set 1"));
+
+        putBtn(inv, actions, 24, Items.HEART_OF_THE_SEA, supOn == 1 ? "☯ Áp Chế Đạo Cơ: ĐANG BẬT" : "☯ Áp Chế Đạo Cơ: ĐANG TẮT",
+                supOn == 1 ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                List.of(
+                        lore("Khóa đột phá để rèn Đạo Cơ 100% & tích Tu Vi Dư vô hạn!", ChatFormatting.YELLOW),
+                        lore("Bấm để Bật / Tắt trực tiếp tại chỗ", ChatFormatting.GREEN)
+                ),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_suppress set 1", "cultivation"));
+
+        putBtn(inv, actions, 31, Items.EMERALD, "✦ Đột Phá Nhanh (Tiểu Cảnh Giới)", ChatFormatting.GREEN,
+                List.of(
+                        lore("Khi tích Tu Vi Dư đủ lên Tiểu Cảnh Giới tiếp theo:", ChatFormatting.AQUA),
+                        lore("Bỏ qua bước đột phá nhỏ & tiến giai tức thì!", ChatFormatting.YELLOW),
+                        lore("Tu Vi Dư hiện tại: +" + supExp, ChatFormatting.WHITE)
+                ),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_break set 2", "cultivation"));
+
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính (không đóng Hub)", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+                List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
+                player::closeContainer);
+    }
+
+    // =========================================================================
+    // PAGE 3: HO SO & CONG DIEM NGU DUY (LIVE REFRESH · ZERO BORDER OVERLAP)
     // =========================================================================
     private void openStatsScroll(ServerPlayer player) {
         SimpleContainer inv = new SimpleContainer(90);
@@ -267,6 +357,7 @@ public class VirtualGuiBridge {
         int realm = VersionCompat.getScore(server, name, "eg.realm_1", 1);
         int exp = VersionCompat.getScore(server, name, "eg.exp_1", 0);
         int expMax = VersionCompat.getScore(server, name, "eg.exp_max_1", 100);
+        int supExp = VersionCompat.getScore(server, name, "eg.sup_exp", 0);
         int cp = VersionCompat.getScore(server, name, "eg.combat_power", 0);
         int hp = VersionCompat.getScore(server, name, "eg.hp", 20);
         int maxHp = VersionCompat.getScore(server, name, "eg.max_hp", 20);
@@ -299,16 +390,17 @@ public class VirtualGuiBridge {
         putBtn(inv, actions, 11, Items.PLAYER_HEAD, "✦ HỒ SƠ TU SĨ: " + name, ChatFormatting.GOLD,
                 List.of(
                         lore("Cảnh Giới: Bước " + step + " · Cấp " + realm, ChatFormatting.AQUA),
-                        lore("Tu Vi: " + exp + " / " + expMax, ChatFormatting.GREEN),
+                        lore("Tu Vi: " + exp + " / " + expMax + " (Dư: +" + supExp + ")", ChatFormatting.GREEN),
                         lore("⚔ CHIẾN LỰC TỔNG: " + cp, ChatFormatting.YELLOW),
                         lore("💎 Điểm Tiềm Năng Dư: " + pts + " điểm", pts > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY)
                 ), null);
 
-        putBtn(inv, actions, 29, Items.EXPERIENCE_BOTTLE, "⚡ Điểm Tiềm Năng Dư: " + pts, pts > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY,
+        putBtn(inv, actions, 29, Items.WATER_BUCKET, "♻ Tẩy Điểm Ngũ Duy (" + pts + " dư)", ChatFormatting.RED,
                 List.of(
-                        lore("Bấm nút [+1] hoặc [+5] bên dưới", ChatFormatting.YELLOW),
-                        lore("Chỉ số tự tính lại tức thì tại chỗ!", ChatFormatting.AQUA)
-                ), null);
+                        lore("Hoàn lại 100% Điểm Tiềm Năng để đổi build", ChatFormatting.YELLOW),
+                        lore("(Lần đầu Miễn Phí · Lần 2+ tốn 200 Linh Thạch)", ChatFormatting.GRAY)
+                ),
+                () -> closeAndRun(player, "trigger eg_stats set 90"));
 
         putBtn(inv, actions, 14, Items.APPLE, "♥ Sinh Tồn & Khí Huyết", ChatFormatting.RED,
                 List.of(
@@ -350,37 +442,19 @@ public class VirtualGuiBridge {
         addNguDuyColumn(player, inv, actions, 60, Items.SLIME_BALL, "💪 Nại Lực", sEnd, ChatFormatting.YELLOW,
                 "+10 Thể Lực · +0.5 Hồi/s · +1% Kháng Bạo · Phản Chấn", 15, 25);
 
-        putBtn(inv, actions, 81, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+        // Row 8 corners (slots 72 & 80 — safely above bottom scroll border!)
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
                 List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
-                () -> openHubScroll(player));
+                () -> openHubCanvasPage(player, "hub"));
 
-        putBtn(inv, actions, 85, Items.WATER_BUCKET, "♻ Tẩy Điểm Ngũ Duy", ChatFormatting.RED,
-                List.of(
-                        lore("Hoàn lại 100% Điểm Tiềm Năng để đổi build", ChatFormatting.YELLOW),
-                        lore("(Lần đầu Miễn Phí · Lần 2+ tốn 200 Linh Thạch)", ChatFormatting.GRAY)
-                ),
-                () -> closeAndRun(player, "trigger eg_stats set 90"));
-
-        putBtn(inv, actions, 89, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
                 List.of(lore("Đóng giao diện & trả lại túi đồ", ChatFormatting.GRAY)),
                 player::closeContainer);
     }
 
     // =========================================================================
-    // PAGE 3: CANH 3D & PHAP NHAN (TRUC TIEP TREN CUON TRANH!)
+    // PAGE 4: CANH 3D & PHAP NHAN (LIVE IN-PLACE TOGGLES!)
     // =========================================================================
-    private void openWingsEyeScroll(ServerPlayer player) {
-        SimpleContainer inv = new SimpleContainer(90);
-        Map<Integer, Runnable> actions = new HashMap<>();
-        populateWingsEyeScroll(player, inv, actions);
-
-        Component title = buildScrollTitle(player, PUA_SCROLL_HUB, "🪽 CÁNH 3D & PHÁP NHÃN");
-        player.openMenu(new SimpleMenuProvider(
-                (syncId, playerInv, p) -> new VirtualScrollMenu(syncId, playerInv, inv, actions),
-                title
-        ));
-    }
-
     private void populateWingsEyeScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
         inv.clearContent();
         actions.clear();
@@ -392,61 +466,59 @@ public class VirtualGuiBridge {
         int eyeAtk = VersionCompat.getScore(server, name, "eg.eye_atk", 0);
         int eyeGlow = VersionCompat.getScore(server, name, "eg.eye_glow", 1);
 
-        // Upper: Wings 3D
         putBtn(inv, actions, 13, Items.ELYTRA, wingsOn == 1 ? "🪽 Cánh 3D: ĐANG BẬT (Bấm Tắt)" : "🪽 Cánh 3D: ĐANG TẮT (Bấm Bật)",
                 wingsOn == 1 ? ChatFormatting.GREEN : ChatFormatting.YELLOW,
                 List.of(
                         lore("Cường hóa Khinh Công (+25% lực, -25% tiêu hao)", ChatFormatting.AQUA),
-                        lore("Mẹo: Ấn F5 (góc nhìn thứ 3) để ngắm Cánh 3D sau lưng!", ChatFormatting.GRAY)
+                        lore("Bấm bật/tắt ngay tại chỗ (Ấn F5 ngắm sau lưng!)", ChatFormatting.GRAY)
                 ),
-                () -> closeAndRun(player, "trigger eg_wings set 1"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 1", "wings_eye"));
 
         putBtn(inv, actions, 20, Items.FEATHER, "❄ Hệ 1: Băng Tuyết Tinh Hạc Dực", ChatFormatting.AQUA,
                 List.of(lore("Chuyển sang Cánh Hạc Băng Tuyết & Bật ngay", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_wings set 11"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 11", "wings_eye"));
         putBtn(inv, actions, 21, Items.AMETHYST_SHARD, "⚡ Hệ 2: Cực Cảnh Lôi Hoàn Dực", ChatFormatting.LIGHT_PURPLE,
                 List.of(lore("Chuyển sang Cánh Lôi Hoàn & Bật ngay", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_wings set 12"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 12", "wings_eye"));
         putBtn(inv, actions, 22, Items.BLAZE_POWDER, "🔥 Hệ 3: Lục Dực Phượng Hoàng", ChatFormatting.RED,
                 List.of(lore("Chuyển sang Cánh Phượng Hoàng & Bật ngay", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_wings set 13"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 13", "wings_eye"));
         putBtn(inv, actions, 23, Items.ENDER_EYE, "🌑 Hệ 4: Tiên Di U Minh Cốt Dực", ChatFormatting.DARK_PURPLE,
                 List.of(lore("Chuyển sang U Minh Cốt Dực & Bật ngay", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_wings set 14"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 14", "wings_eye"));
         putBtn(inv, actions, 24, Items.NETHER_STAR, "👑 Hệ 5: Đạp Thiên Bát Dực Hoàng Kim", ChatFormatting.GOLD,
                 List.of(lore("Chuyển sang Bát Dực Hoàng Kim & Bật ngay", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_wings set 15"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_wings set 15", "wings_eye"));
 
-        // Lower: Phap Nhan
         putBtn(inv, actions, 65, Items.ENDER_EYE, eyeOn == 1 ? "👁 Pháp Nhãn: ĐANG BẬT" : "👁 Pháp Nhãn: ĐANG TẮT",
                 eyeOn == 1 ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GRAY,
                 List.of(lore("Bật/Tắt Pháp Nhãn soi cảnh giới & nhìn đêm", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_eye set 1"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_eye set 1", "wings_eye"));
 
         putBtn(inv, actions, 67, Items.DIAMOND_SWORD, eyeAtk == 1 ? "⚔ Thần Thức Công Kích: BẬT" : "⚔ Thần Thức Công Kích: TẮT",
                 eyeAtk == 1 ? ChatFormatting.RED : ChatFormatting.YELLOW,
                 List.of(lore("Ngắm địch để công kích Thần Thức (-25 Linh Lực · Cấp 3+)", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_eye set 2"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_eye set 2", "wings_eye"));
 
         putBtn(inv, actions, 69, Items.DIAMOND, eyeGlow == 1 ? "✨ Viền Sáng Mục Tiêu: BẬT" : "✨ Viền Sáng Mục Tiêu: TẮT",
                 eyeGlow == 1 ? ChatFormatting.AQUA : ChatFormatting.GRAY,
                 List.of(lore("Bật/Tắt viền phát sáng quanh địch bị Pháp Nhãn soi", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_eye set 3"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_eye set 3", "wings_eye"));
 
-        putBtn(inv, actions, 81, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
-                List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
-                () -> openHubScroll(player));
-        putBtn(inv, actions, 89, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính (không đóng Hub)", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
                 List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
                 player::closeContainer);
     }
 
     // =========================================================================
-    // PAGE 4: CAI DAT THAN PHAP & CAM NANG
+    // PAGE 5: CAI DAT THAN PHAP & CAM NANG (LIVE IN-PLACE!)
     // =========================================================================
-    private void openSettingsScroll(ServerPlayer player) {
-        SimpleContainer inv = new SimpleContainer(90);
-        Map<Integer, Runnable> actions = new HashMap<>();
+    private void populateSettingsScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
 
         MinecraftServer server = ((ServerLevel) player.level()).getServer();
         String name = player.getScoreboardName();
@@ -462,63 +534,59 @@ public class VirtualGuiBridge {
 
         putBtn(inv, actions, 20, Items.FEATHER, "⚡ Phím Lướt: " + dashLabel, ChatFormatting.AQUA,
                 List.of(
-                        lore("Bấm để xoay vòng giữa 3 kiểu phím Lướt", ChatFormatting.GRAY),
-                        lore("Khinh Công: Space trên không · Thăng Không: Shift+Space", ChatFormatting.YELLOW)
+                        lore("Bấm đổi ngay tại chỗ giữa 3 kiểu phím Lướt", ChatFormatting.GRAY),
+                        lore("Khinh Công: Space · Thăng Không: Nhìn trời + Space", ChatFormatting.YELLOW)
                 ),
-                () -> closeAndRun(player, "trigger eg_stam set 2"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_stam set 2", "settings"));
 
         putBtn(inv, actions, 22, Items.HEART_OF_THE_SEA, "💠 Kiểu Thanh Thể Lực: " + (stamStyle == 1 ? "Vòng Tròn" : "Lục Giác"), ChatFormatting.GREEN,
-                List.of(lore("Đổi giao diện biểu tượng Thể Lực bên góc phải", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_stam set 1"));
+                List.of(lore("Đổi biểu tượng Thể Lực góc 1/4 trên phải", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_stam set 1", "settings"));
 
         putBtn(inv, actions, 24, Items.SHIELD, allyAssist == 1 ? "⚔ Hộ Đạo Đánh Theo Chủ: BẬT" : "🛡 Hộ Đạo Đánh Theo Chủ: TẮT",
                 allyAssist == 1 ? ChatFormatting.GREEN : ChatFormatting.YELLOW,
                 List.of(lore("Chuyển chế độ hỗ trợ tấn công của Linh Thú / Hộ Vệ", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_menu set 7"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_menu set 7", "settings"));
 
         putBtn(inv, actions, 66, Items.BOOK, "📘 Nhận Sách Tân Thủ", ChatFormatting.GREEN,
-                List.of(lore("Nhận lại Cẩm Nang Tu Tiên v5.8+", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_menu set 6"));
+                List.of(lore("Nhận lại Cẩm Nang Tu Tiên mới nhất", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_menu set 6", "settings"));
 
         putBtn(inv, actions, 68, Items.WRITABLE_BOOK, "📚 Nhận Sách Nghề", ChatFormatting.AQUA,
                 List.of(lore("Nhận lại Cẩm Nang Luyện Đan / Luyện Khí / Phù Đạo", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_job set 70"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_job set 70", "settings"));
 
-        putBtn(inv, actions, 81, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
-                List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
-                () -> openHubScroll(player));
-        putBtn(inv, actions, 89, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính (không đóng Hub)", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
                 List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
                 player::closeContainer);
-
-        Component title = buildScrollTitle(player, PUA_SCROLL_HUB, "⚙ CÀI ĐẶT THÂN PHÁP");
-        player.openMenu(new SimpleMenuProvider(
-                (syncId, playerInv, p) -> new VirtualScrollMenu(syncId, playerInv, inv, actions),
-                title
-        ));
     }
 
     // =========================================================================
-    // PAGE 5: BANG TEST ADMIN (CHUẨN CREATIVE / TAG NBK_ADMIN)
+    // PAGE 6: BANG TEST ADMIN (IN-PLACE!)
     // =========================================================================
-    private void openAdminScroll(ServerPlayer player) {
+    private void populateAdminScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
+
         if (!isAdminPlayer(player)) {
             VersionCompat.sendChat(player, Component.literal("🔒 [Admin] Chỉ Creative hoặc tag nbk_admin mới mở được Bảng Test!")
                     .withStyle(ChatFormatting.RED));
+            populateHubScroll(player, inv, actions);
             return;
         }
-        SimpleContainer inv = new SimpleContainer(90);
-        Map<Integer, Runnable> actions = new HashMap<>();
 
         putBtn(inv, actions, 11, Items.ENDER_CHEST, "📦 Bảo Khố Sáng Tạo 3D", ChatFormatting.GOLD,
                 List.of(lore("Mở Bảo Khố 5 Trang chứa toàn bộ Pháp Bảo & Đan Dược", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_kit set 1"));
         putBtn(inv, actions, 12, Items.CHEST, "🎁 Nhận 5 Rương Kit Tiên Nghịch", ChatFormatting.AQUA,
                 List.of(lore("Trao 5 Shulker Box đầy đủ trang bị test", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "function tien_nghich:give_kit"));
+                () -> runAndRefreshInPlace(player, inv, actions, "function tien_nghich:give_kit", "admin"));
         putBtn(inv, actions, 13, Items.EXPERIENCE_BOTTLE, "⚡ +1000 Tu Vi & +500 Linh Lực", ChatFormatting.YELLOW,
                 List.of(lore("Bơm nhanh Tu Vi & Linh Lực tối đa", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_test set 5"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_test set 5", "admin"));
         putBtn(inv, actions, 14, Items.NETHER_STAR, "🎲 Mở Đài Roll Huyết Mạch", ChatFormatting.GOLD,
                 List.of(lore("Mở lại Đài Thiên Mệnh (xác nhận 3 bước)", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_menu set 3"));
@@ -544,23 +612,17 @@ public class VirtualGuiBridge {
 
         putBtn(inv, actions, 66, Items.REDSTONE_TORCH, "🔇 Bật/Tắt Dòng Trigger Chat", ChatFormatting.YELLOW,
                 List.of(lore("Ẩn/Hiện dòng Triggered [...] trong khung chat", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_test set 8"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_test set 8", "admin"));
         putBtn(inv, actions, 68, Items.BOOK, "🔎 Chạy Debug Status", ChatFormatting.GRAY,
                 List.of(lore("Kiểm tra trạng thái hệ thống & đếm entity", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_test set 9"));
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_test set 9", "admin"));
 
-        putBtn(inv, actions, 81, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
-                List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
-                () -> openHubScroll(player));
-        putBtn(inv, actions, 89, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính (không đóng Hub)", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
                 List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
                 player::closeContainer);
-
-        Component title = buildScrollTitle(player, PUA_SCROLL_HUB, "🛠 BẢNG TEST ADMIN");
-        player.openMenu(new SimpleMenuProvider(
-                (syncId, playerInv, p) -> new VirtualScrollMenu(syncId, playerInv, inv, actions),
-                title
-        ));
     }
 
     private void addNguDuyColumn(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions,
@@ -609,6 +671,13 @@ public class VirtualGuiBridge {
         VersionCompat.runAsPlayer(server, player, cmd);
     }
 
+    private void playClick(ServerPlayer player, float pitch) {
+        if (player.level() instanceof ServerLevel sl) {
+            sl.playSound(null, player.getX(), player.getY(), player.getZ(),
+                    SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.35f, pitch);
+        }
+    }
+
     private static void putBtn(SimpleContainer inv, Map<Integer, Runnable> actions, int slot,
                                Item item, String label, ChatFormatting color,
                                List<Component> loreLines, Runnable onClick) {
@@ -619,6 +688,10 @@ public class VirtualGuiBridge {
             stack.set(DataComponents.LORE, new ItemLore(loreLines));
         }
         stack.set(DataComponents.TOOLTIP_STYLE, TOOLTIP_SCROLL);
+        String iconPath = BuiltInRegistries.ITEM.getKey(item).getPath();
+        if (COMPOSITE_FRAMED_ICONS.contains(iconPath)) {
+            stack.set(DataComponents.ITEM_MODEL, Identifier.fromNamespaceAndPath("er_gen", "hub_btn_" + iconPath));
+        }
         inv.setItem(slot, stack);
         if (onClick != null) {
             actions.put(slot, onClick);
