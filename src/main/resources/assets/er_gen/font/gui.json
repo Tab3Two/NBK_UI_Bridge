@@ -5,8 +5,8 @@
       "advances": {
         "": -8,
         "": -169,
-        "": -48,
-        "": -208
+        "": -62,
+        "": -222
       }
     },
     {
@@ -66,8 +66,8 @@
     {
       "type": "bitmap",
       "file": "er_gen:font/gui_scroll_hub.png",
-      "ascent": 13,
-      "height": 222,
+      "ascent": 32,
+      "height": 260,
       "chars": [
         ""
       ]
@@ -75,8 +75,8 @@
     {
       "type": "bitmap",
       "file": "er_gen:font/gui_scroll_stats.png",
-      "ascent": 13,
-      "height": 222,
+      "ascent": 32,
+      "height": 260,
       "chars": [
         ""
       ]

@@ -24,10 +24,10 @@ public class NBKUiBridgeMod implements ModInitializer {
         config = BridgeConfig.load(LOGGER);
         VersionCompat.init(LOGGER);
 
-        movementEngine = new MovementPhysicsEngine(config);
         combatEngine = new DualCombatEngine(config);
         abodeGuard = new CircularAbodeGuard(config);
         guiBridge = new VirtualGuiBridge(config);
+        movementEngine = new MovementPhysicsEngine(config, combatEngine, guiBridge);
 
         combatEngine.registerEvents();
         abodeGuard.registerEvents();

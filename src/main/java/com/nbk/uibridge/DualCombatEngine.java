@@ -110,6 +110,8 @@ public class DualCombatEngine {
         if (!isHeldWeapon(mainHand)) return false;
         CombatState st = states.get(player.getUUID());
         if (st != null && st.manualCombatMode) return true;
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        if (VersionCompat.getScore(server, player.getScoreboardName(), "eg.combat_mode", 0) == 1) return true;
         return isNbkWeapon(mainHand);
     }
 
@@ -136,9 +138,12 @@ public class DualCombatEngine {
 
     public void toggleCombatMode(ServerPlayer player) {
         CombatState st = states.computeIfAbsent(player.getUUID(), id -> new CombatState());
-        st.manualCombatMode = !st.manualCombatMode;
         MinecraftServer server = ((ServerLevel) player.level()).getServer();
-        VersionCompat.setScore(server, player.getScoreboardName(), "eg.combat_mode", st.manualCombatMode ? 1 : 0);
+        String name = player.getScoreboardName();
+        boolean currentlyOn = st.manualCombatMode || VersionCompat.getScore(server, name, "eg.combat_mode", 0) == 1;
+        st.manualCombatMode = !currentlyOn;
+        VersionCompat.setScore(server, name, "eg_mode", st.manualCombatMode ? 1 : 2);
+        VersionCompat.runAsPlayer(server, player, "function er_core:skills_keybinds/hotbar_sync");
         Component msg = Component.literal(st.manualCombatMode
                         ? "⚔ [Chế Độ Chiến Đấu] ĐÃ BẬT — Thanh Chiêu Thức (5 ô) & Combo L/R sẵn sàng!"
                         : "⚒ [Chế Độ Chiến Đấu] ĐÃ TẮT — Tự bật khi cầm Vũ Khí / Pháp Bảo NBK.")

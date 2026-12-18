@@ -20,7 +20,7 @@ public final class BridgeCommands {
                         .executes(ctx -> {
                             BridgeConfig cfg = mod.getConfig();
                             String summary = String.format(
-                                    "━━━ NBK UI & Physics Bridge v1.2.0 ━━━\n"
+                                    "━━━ NBK UI & Physics Bridge v1.3.0 ━━━\n"
                                             + "• Wave 3A Physics: %s │ Dual Combat: %s\n"
                                             + "• Wave 3B Abode Guard: %s (%d Động Phủ đang bảo vệ)\n"
                                             + "• Wave 3C Virtual GUI: %s (%s)\n"
@@ -105,6 +105,18 @@ public final class BridgeCommands {
                 }))
                 .then(Commands.literal("combat").executes(ctx -> {
                     mod.getCombatEngine().toggleCombatMode(ctx.getSource().getPlayerOrException());
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("wings").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "wings_eye");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("settings").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "settings");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("admin").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "admin");
                     return Command.SINGLE_SUCCESS;
                 }))
         );
