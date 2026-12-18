@@ -313,7 +313,7 @@ public class VirtualGuiBridge {
                         lore("Mốc thức tỉnh: 15 / 30 / 50 điểm", ChatFormatting.YELLOW)
                 ), null);
 
-        putBtn(inv, actions, topSlot + 9, Items.LIME_DYE, "[+1] " + label, ChatFormatting.GREEN,
+        putBtn(inv, actions, topSlot + 9, Items.EMERALD, "[+1] " + label, ChatFormatting.GREEN,
                 List.of(lore("Cộng +1 điểm vào " + label + " (cập nhật tức thì!)", ChatFormatting.GRAY)),
                 () -> applyStatAndRefresh(player, inv, actions, trigPlus1));
 
