@@ -1,6 +1,8 @@
 package com.nbk.uibridge;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,6 +31,12 @@ public class MovementPhysicsEngine {
         int dashWindowTicks;
         int qgStage;
         int qgCooldown;
+        int stamTickCounter;
+        int regenDelayTicks;
+        int exhaustTicks;
+        int fullStamTicks;
+        boolean wasExhausted;
+        boolean wasHudVisible;
     }
 
     private final BridgeConfig config;
@@ -42,11 +50,18 @@ public class MovementPhysicsEngine {
         if (!config.enableMovementPhysics) return;
 
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (player.isSpectator() || player.getAbilities().flying) {
+            if (player.isSpectator()) {
                 states.remove(player.getUUID());
                 continue;
             }
-            tickPlayer(server, player);
+            MoveState st = states.computeIfAbsent(player.getUUID(), id -> new MoveState());
+            tickStamina(server, player, st);
+            if (player.getAbilities().flying) {
+                st.airTicks = 0;
+                st.qgStage = 0;
+                continue;
+            }
+            tickPlayer(server, player, st);
         }
     }
 
@@ -54,8 +69,78 @@ public class MovementPhysicsEngine {
         states.remove(uuid);
     }
 
-    private void tickPlayer(MinecraftServer server, ServerPlayer player) {
-        MoveState st = states.computeIfAbsent(player.getUUID(), id -> new MoveState());
+    private void tickStamina(MinecraftServer server, ServerPlayer player, MoveState st) {
+        st.stamTickCounter++;
+        String name = player.getScoreboardName();
+        int stamMax = Math.max(100, VersionCompat.getScore(server, name, "eg.stam_max", 100));
+        int stam = VersionCompat.getScore(server, name, "eg.stam", stamMax);
+        if (stam < 0) stam = 0;
+        if (stam > stamMax) stam = stamMax;
+
+        // Sync upward if external datapack script set a delay or exhaustion
+        int sbDelay = VersionCompat.getScore(server, name, "eg.stam_regen_d", 0);
+        if (sbDelay > st.regenDelayTicks) st.regenDelayTicks = sbDelay;
+        int sbExhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
+        if (sbExhaust > st.exhaustTicks) {
+            st.exhaustTicks = sbExhaust;
+            st.wasExhausted = true;
+        }
+
+        if (st.regenDelayTicks > 0) {
+            st.regenDelayTicks--;
+        }
+
+        // Auto-regenerate stamina smoothly (+28/s base + Nai Luc bonus) after delay
+        if (st.regenDelayTicks <= 0 && stam < stamMax && (st.stamTickCounter % 5 == 0)) {
+            int sEnd = Math.max(0, VersionCompat.getScore(server, name, "eg.s_end", 0));
+            int regenStep = 7 + (sEnd / 20);
+            stam = Math.min(stamMax, stam + regenStep);
+        }
+
+        // Countdown exhaustion & unlock back to green once >= 30% stamina (or immediately if 100% full)
+        if (st.exhaustTicks > 1) {
+            st.exhaustTicks--;
+        }
+        int unlockThreshold = (int) Math.ceil(stamMax * 0.30);
+        if (st.exhaustTicks > 0 && ((st.exhaustTicks <= 1 && stam >= unlockThreshold) || stam >= stamMax)) {
+            st.exhaustTicks = 0;
+        }
+
+        if (st.exhaustTicks == 0 && st.wasExhausted) {
+            st.wasExhausted = false;
+            if (player.level() instanceof ServerLevel sl) {
+                sl.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.65f, 1.6f);
+            }
+            VersionCompat.sendActionBar(player,
+                    Component.literal("✦ [Hồi Khí] Thể Lực đã phục hồi!").withStyle(ChatFormatting.AQUA));
+        }
+
+        // Auto-hide HUD ~1.5s (30 ticks) after stamina reaches 100% and is not exhausted
+        boolean hudVisible;
+        if (stam >= stamMax && st.exhaustTicks == 0) {
+            if (st.fullStamTicks < 35) st.fullStamTicks++;
+            int showLeft = Math.max(0, 30 - st.fullStamTicks);
+            VersionCompat.setScore(server, name, "eg.stam_show_t", showLeft);
+            hudVisible = showLeft > 0;
+        } else {
+            st.fullStamTicks = 0;
+            VersionCompat.setScore(server, name, "eg.stam_show_t", 30);
+            hudVisible = true;
+        }
+
+        VersionCompat.setScore(server, name, "eg.stam", stam);
+        VersionCompat.setScore(server, name, "eg.stam_regen_d", st.regenDelayTicks);
+        VersionCompat.setScore(server, name, "eg.stam_exhaust", st.exhaustTicks);
+
+        // Push HUD refresh at 10 TPS while visible, and once when transitioning to hidden
+        if ((hudVisible && (st.stamTickCounter % 2 == 0)) || (!hudVisible && st.wasHudVisible)) {
+            VersionCompat.runAsPlayer(server, player, "function er_core:ui/actionbar_hud");
+        }
+        st.wasHudVisible = hudVisible;
+    }
+
+    private void tickPlayer(MinecraftServer server, ServerPlayer player, MoveState st) {
         VersionCompat.PlayerKeys keys = VersionCompat.readClientKeys(player);
 
         if (st.dashCooldown > 0) st.dashCooldown--;
@@ -127,9 +212,9 @@ public class MovementPhysicsEngine {
 
         int nextStage = (st.dashWindowTicks > 0 && st.dashStage < 3) ? (st.dashStage + 1) : 1;
         int cost = switch (nextStage) {
-            case 2 -> 22;
-            case 3 -> 28;
-            default -> 18;
+            case 2 -> 14;
+            case 3 -> 18;
+            default -> 10;
         };
         double speed = switch (nextStage) {
             case 2 -> config.dashSpeedStage2;
@@ -159,9 +244,14 @@ public class MovementPhysicsEngine {
         player.resetFallDistance();
 
         int remStam = Math.max(0, stam - cost);
+        st.regenDelayTicks = 15;
+        st.fullStamTicks = 0;
         VersionCompat.setScore(server, name, "eg.stam", remStam);
         VersionCompat.setScore(server, name, "eg.stam_regen_d", 15);
+        VersionCompat.setScore(server, name, "eg.stam_show_t", 30);
         if (remStam == 0) {
+            st.exhaustTicks = 40;
+            st.wasExhausted = true;
             VersionCompat.setScore(server, name, "eg.stam_exhaust", 40);
         }
 
@@ -180,7 +270,7 @@ public class MovementPhysicsEngine {
         if (exhaust > 0 || stam < 10) return;
 
         st.qgStage++;
-        int cost = 15 + (st.qgStage * 5);
+        int cost = 10 + (st.qgStage * 4);
         if (wingsOn == 1) cost = (int) Math.round(cost * 0.75);
 
         double wingMult = (wingsOn == 1) ? 1.30 : 1.0;
@@ -197,8 +287,16 @@ public class MovementPhysicsEngine {
         player.resetFallDistance();
 
         int remStam = Math.max(0, stam - cost);
+        st.regenDelayTicks = 18;
+        st.fullStamTicks = 0;
         VersionCompat.setScore(server, name, "eg.stam", remStam);
         VersionCompat.setScore(server, name, "eg.stam_regen_d", 18);
+        VersionCompat.setScore(server, name, "eg.stam_show_t", 30);
+        if (remStam == 0) {
+            st.exhaustTicks = 40;
+            st.wasExhausted = true;
+            VersionCompat.setScore(server, name, "eg.stam_exhaust", 40);
+        }
         VersionCompat.setScore(server, name, "eg.qg_stage", st.qgStage);
         st.qgCooldown = 6;
 

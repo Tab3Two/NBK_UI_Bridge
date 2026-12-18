@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -70,7 +71,11 @@ public class DualCombatEngine {
             if (!config.enableDualCombat || world.isClientSide() || !(player instanceof ServerPlayer sp)) {
                 return InteractionResult.PASS;
             }
-            if (isCombatActive(sp)) {
+            // Right-Click Skill Separation:
+            // Idle Right-Click fires the weapon/item's Right-Click Skill normally.
+            // Right-Click ONLY registers as 'R' beat when continuing an active L-started combo!
+            CombatState st = states.get(sp.getUUID());
+            if (isCombatActive(sp) && st != null && !st.comboBuffer.isEmpty() && st.comboTicksLeft > 0) {
                 recordComboInput(sp, 'R');
             }
             return InteractionResult.PASS;
@@ -82,6 +87,11 @@ public class DualCombatEngine {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             CombatState st = states.get(player.getUUID());
             if (st != null && st.comboTicksLeft > 0) {
+                if (!isHeldWeapon(player.getMainHandItem())) {
+                    st.comboBuffer = "";
+                    st.comboTicksLeft = 0;
+                    continue;
+                }
                 st.comboTicksLeft--;
                 if (st.comboTicksLeft == 0) {
                     st.comboBuffer = "";
@@ -95,9 +105,25 @@ public class DualCombatEngine {
     }
 
     public boolean isCombatActive(ServerPlayer player) {
+        ItemStack mainHand = player.getMainHandItem();
+        // Strictly disabled on bare hands or non-weapon items!
+        if (!isHeldWeapon(mainHand)) return false;
         CombatState st = states.get(player.getUUID());
         if (st != null && st.manualCombatMode) return true;
-        return isNbkWeapon(player.getMainHandItem());
+        return isNbkWeapon(mainHand);
+    }
+
+    public boolean isHeldWeapon(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (isNbkWeapon(stack)) return true;
+        String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        return path.endsWith("_sword")
+                || path.endsWith("_axe")
+                || path.endsWith("_spear")
+                || path.equals("trident")
+                || path.equals("mace")
+                || path.equals("bow")
+                || path.equals("crossbow");
     }
 
     public boolean isNbkWeapon(ItemStack stack) {
@@ -198,6 +224,17 @@ public class DualCombatEngine {
                 sl.sendParticles(ParticleTypes.CRIT,
                         player.getX() + look.x * 1.8, player.getY() + 1.0, player.getZ() + look.z * 1.8,
                         18, 0.4, 0.3, 0.4, 0.15);
+            }
+            case "LRL" -> {
+                comboId = 3;
+                comboTitle = "✦ [Kiếm Khí Hộ Thân · L-R-L]";
+                color = ChatFormatting.LIGHT_PURPLE;
+                applyMeleeArc(sl, player, 5.5, 5.5f, 0.70);
+                sl.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 1.0f, 1.35f);
+                sl.sendParticles(ParticleTypes.ENCHANT,
+                        player.getX(), player.getY() + 1.0, player.getZ(),
+                        24, 1.2, 0.5, 1.2, 0.25);
             }
             default -> {
                 comboId = 3;

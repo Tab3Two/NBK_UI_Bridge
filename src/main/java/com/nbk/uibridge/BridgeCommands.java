@@ -20,11 +20,12 @@ public final class BridgeCommands {
                         .executes(ctx -> {
                             BridgeConfig cfg = mod.getConfig();
                             String summary = String.format(
-                                    "━━━ NBK UI & Physics Bridge v1.0.0 ━━━\n"
+                                    "━━━ NBK UI & Physics Bridge v1.2.0 ━━━\n"
                                             + "• Wave 3A Physics: %s │ Dual Combat: %s\n"
                                             + "• Wave 3B Abode Guard: %s (%d Động Phủ đang bảo vệ)\n"
                                             + "• Wave 3C Virtual GUI: %s (%s)\n"
-                                            + "• Floodgate (Bedrock): %s",
+                                            + "• Floodgate (Bedrock): %s\n"
+                                            + "• Lệnh nhanh: /nbk │ /hub │ /stats",
                                     cfg.enableMovementPhysics ? "ON" : "OFF",
                                     cfg.enableDualCombat ? "ON" : "OFF",
                                     cfg.enableAbodeGuard ? "ON" : "OFF",
@@ -70,6 +71,56 @@ public final class BridgeCommands {
                             mod.getCombatEngine().toggleCombatMode(ctx.getSource().getPlayerOrException());
                             return Command.SINGLE_SUCCESS;
                         })))
+        );
+
+        // Short player-friendly aliases: /nbk, /hub, /stats
+        dispatcher.register(Commands.literal("nbk")
+                .executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "hub");
+                    return Command.SINGLE_SUCCESS;
+                })
+                .then(Commands.literal("hub").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "hub");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("stats").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "stats");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("skills").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "skills");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("bag").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "bag");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("shop").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "shop");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("auction").executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "auction");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("combat").executes(ctx -> {
+                    mod.getCombatEngine().toggleCombatMode(ctx.getSource().getPlayerOrException());
+                    return Command.SINGLE_SUCCESS;
+                }))
+        );
+
+        dispatcher.register(Commands.literal("hub")
+                .executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "hub");
+                    return Command.SINGLE_SUCCESS;
+                })
+        );
+
+        dispatcher.register(Commands.literal("stats")
+                .executes(ctx -> {
+                    mod.getGuiBridge().openMenu(ctx.getSource().getPlayerOrException(), "stats");
+                    return Command.SINGLE_SUCCESS;
+                })
         );
     }
 }

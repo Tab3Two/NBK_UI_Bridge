@@ -341,8 +341,10 @@ public class VirtualGuiBridge {
     }
 
     private void closeAndRun(ServerPlayer player, String cmd) {
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
         player.closeContainer();
-        runDatapackCmd(player, cmd);
+        // Run on next server tick to avoid container-close packet race when opening another GUI
+        server.execute(() -> runDatapackCmd(player, cmd));
     }
 
     private void runDatapackCmd(ServerPlayer player, String cmd) {
@@ -376,6 +378,8 @@ public class VirtualGuiBridge {
      * - Real player inventory is NEVER touched and is synced back immediately on close.
      */
     private static final class VirtualScrollMenu extends ChestMenu {
+        private long lastClickTick = -10L;
+
         VirtualScrollMenu(int syncId, Inventory playerInv, Container virtual90, Map<Integer, Runnable> actions) {
             super(MenuType.GENERIC_9x6, syncId, playerInv, virtual90, 6);
             for (int i = 0; i < 90 && i < this.slots.size(); i++) {
@@ -389,10 +393,16 @@ public class VirtualGuiBridge {
 
                     @Override
                     public boolean mayPickup(Player player) {
-                        if (player instanceof ServerPlayer) {
-                            Runnable action = actions.get(slotIdx);
-                            if (action != null) {
-                                action.run();
+                        if (player instanceof ServerPlayer sp) {
+                            long now = sp.level().getGameTime();
+                            if (now - lastClickTick >= 2L) {
+                                lastClickTick = now;
+                                setCarried(ItemStack.EMPTY);
+                                Runnable action = actions.get(slotIdx);
+                                if (action != null) {
+                                    action.run();
+                                }
+                                broadcastChanges();
                             }
                         }
                         return false;
