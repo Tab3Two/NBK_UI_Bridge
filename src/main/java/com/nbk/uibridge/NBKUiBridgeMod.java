@@ -14,6 +14,7 @@ public class NBKUiBridgeMod implements ModInitializer {
 
     private BridgeConfig config;
     private MovementPhysicsEngine movementEngine;
+    private FairyTailFlightEngine fairyTailFlightEngine;
     private DualCombatEngine combatEngine;
     private CircularAbodeGuard abodeGuard;
     private VirtualGuiBridge guiBridge;
@@ -28,6 +29,7 @@ public class NBKUiBridgeMod implements ModInitializer {
         abodeGuard = new CircularAbodeGuard(config);
         guiBridge = new VirtualGuiBridge(config);
         movementEngine = new MovementPhysicsEngine(config, combatEngine, guiBridge);
+        fairyTailFlightEngine = new FairyTailFlightEngine(config);
 
         combatEngine.registerEvents();
         abodeGuard.registerEvents();
@@ -45,6 +47,7 @@ public class NBKUiBridgeMod implements ModInitializer {
                 VersionCompat.setScore(server, "#active", "nbk_bridge", 1);
             }
             movementEngine.onServerTick(server);
+            fairyTailFlightEngine.onServerTick(server);
             combatEngine.onServerTick(server);
             abodeGuard.onServerTick(server);
             guiBridge.onServerTick(server);
@@ -52,6 +55,7 @@ public class NBKUiBridgeMod implements ModInitializer {
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             movementEngine.onPlayerDisconnect(handler.player.getUUID());
+            fairyTailFlightEngine.onPlayerDisconnect(handler.player.getUUID());
             combatEngine.onPlayerDisconnect(handler.player.getUUID());
         });
 
