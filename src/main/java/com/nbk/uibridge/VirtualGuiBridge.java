@@ -630,10 +630,10 @@ public class VirtualGuiBridge {
                 List.of(lore("Tử Kim Văn Vương & Lôi Hoàng Thiềm", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_test set 7"));
 
-        putBtn(inv, actions, 47, Items.LIME_DYE, "⏱ RealTime: TEST MODE BẬT", ChatFormatting.GREEN,
+        putBtn(inv, actions, 47, Items.EMERALD, "⏱ RealTime: TEST MODE BẬT", ChatFormatting.GREEN,
                 List.of(lore("Khóa=15s · Tua về thực=10s · Xác nhận giường=1s", ChatFormatting.YELLOW)),
                 () -> runAndRefreshInPlace(player, inv, actions, "rt test on", "admin"));
-        putBtn(inv, actions, 48, Items.GRAY_DYE, "⏱ RealTime: TEST MODE TẮT", ChatFormatting.GRAY,
+        putBtn(inv, actions, 48, Items.BARRIER, "⏱ RealTime: TEST MODE TẮT", ChatFormatting.GRAY,
                 List.of(lore("Trả về cấu hình gốc 60 phút / 120s", ChatFormatting.GRAY)),
                 () -> runAndRefreshInPlace(player, inv, actions, "rt test off", "admin"));
         putBtn(inv, actions, 49, Items.GOLD_NUGGET, "🔓 Mở Khóa Ngủ 60p", ChatFormatting.AQUA,
