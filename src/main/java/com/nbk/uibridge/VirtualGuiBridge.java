@@ -12,8 +12,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
+import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
@@ -23,6 +25,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.phys.AABB;
 
 import java.util.HashMap;
 import java.util.List;
@@ -44,7 +47,8 @@ public class VirtualGuiBridge {
             "diamond_sword", "lead", "emerald", "gold_ingot", "writable_book", "clock", "compass",
             "feather", "barrier", "oak_door", "heart_of_the_sea", "water_bucket", "apple", "iron_sword",
             "netherite_sword", "golden_chestplate", "slime_ball", "arrow", "gold_nugget", "amethyst_shard",
-            "diamond", "redstone_torch"
+            "diamond", "redstone_torch", "bundle", "shulker_shell", "iron_chestplate", "bone", "saddle",
+            "ghast_tear", "totem_of_undying", "lime_dye", "gray_dye"
     );
 
     private final BridgeConfig config;
@@ -73,6 +77,9 @@ public class VirtualGuiBridge {
                     case 4 -> openMenu(player, "settings");
                     case 5 -> openMenu(player, "admin");
                     case 6 -> openMenu(player, "cultivation");
+                    case 7 -> openMenu(player, "pet");
+                    case 8 -> openMenu(player, "storage");
+                    case 9 -> openMenu(player, "bloodline");
                     default -> openMenu(player, "hub");
                 }
             }
@@ -87,10 +94,12 @@ public class VirtualGuiBridge {
             case "settings", "config" -> openHubCanvasPage(player, "settings");
             case "admin", "test" -> openHubCanvasPage(player, "admin");
             case "cultivation", "break" -> openHubCanvasPage(player, "cultivation");
-            case "shop" -> runDatapackCmd(player, "trigger eg_exchange set 1");
-            case "auction" -> runDatapackCmd(player, "trigger eg_exchange set 4");
-            case "bag" -> runDatapackCmd(player, "trigger eg_bag set 1");
-            case "skills" -> runDatapackCmd(player, "trigger eg_skills set 1");
+            case "pet", "companion" -> openHubCanvasPage(player, "pet");
+            case "storage", "bag" -> openHubCanvasPage(player, "storage");
+            case "bloodline", "bl" -> openHubCanvasPage(player, "bloodline");
+            case "shop" -> openAltarDirectly(player, "trigger eg_exchange set 1", "eg_exch_box");
+            case "auction" -> openAltarDirectly(player, "trigger eg_exchange set 4", "eg_exch_box");
+            case "skills" -> openAltarDirectly(player, "trigger eg_skills set 1", "eg_skill_altar");
             default -> openHubCanvasPage(player, "hub");
         }
     }
@@ -144,6 +153,9 @@ public class VirtualGuiBridge {
             case "settings" -> populateSettingsScroll(player, inv, actions);
             case "admin" -> populateAdminScroll(player, inv, actions);
             case "cultivation" -> populateCultivationScroll(player, inv, actions);
+            case "pet" -> populatePetScroll(player, inv, actions);
+            case "storage" -> populateStorageScroll(player, inv, actions);
+            case "bloodline" -> populateBloodlineScroll(player, inv, actions);
             default -> populateHubScroll(player, inv, actions);
         }
     }
@@ -164,16 +176,16 @@ public class VirtualGuiBridge {
         int stones = VersionCompat.getScore(server, name, "eg.spirit_stones", 0);
         int qgCharge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
 
-        // Top Center Crest (slot 4)
+        // Top Center Crest (slot 4) — SEPARATED from Slot 11 (Hồ Sơ)! Opens Cultivation Overview.
         putBtn(inv, actions, 4, Items.NETHER_STAR, "✦ TRUNG TÂM TU TIÊN · NGŨ BỘ KHÚC", ChatFormatting.GOLD,
                 List.of(
                         lore("Cảnh Giới: Bước " + step + " · Cấp " + realm, ChatFormatting.AQUA),
                         lore("Chiến Lực: " + cp + " │ Linh Thạch: " + stones, ChatFormatting.YELLOW),
                         lore("Điểm Tiềm Năng: " + pts + " │ Đại Khinh Công: " + qgCharge + "/" + config.qgUltimateChargeRequired,
                                 pts > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
-                        lore("▶ Bấm để mở Hồ Sơ & Cộng Điểm Ngũ Duy", ChatFormatting.YELLOW)
+                        lore("▶ Bấm để mở nhanh Tu Luyện, Đột Phá & Áp Chế", ChatFormatting.YELLOW)
                 ),
-                () -> openStatsScroll(player));
+                () -> switchInPlace(player, inv, actions, "cultivation"));
 
         // Left Column (11, 20, 29, 38)
         putBtn(inv, actions, 11, Items.BOOK, "📊 Hồ Sơ & Cộng Điểm Ngũ Duy", ChatFormatting.GREEN,
@@ -192,12 +204,12 @@ public class VirtualGuiBridge {
                 () -> switchInPlace(player, inv, actions, "cultivation"));
 
         putBtn(inv, actions, 29, Items.BLAZE_POWDER, "✦ Đài Công Pháp & Chiêu Thức", ChatFormatting.GOLD,
-                List.of(lore("Quản lý 5 Ô Chiêu Thức & Học Công Pháp", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_skills set 1"));
+                List.of(lore("Mở THẲNG giao diện 5 Ô Chiêu Thức & Kho Skill!", ChatFormatting.AQUA)),
+                () -> openAltarDirectly(player, "trigger eg_skills set 1", "eg_skill_altar"));
 
         putBtn(inv, actions, 38, Items.REDSTONE, "🩸 Huyết Mạch Tiên Thiên", ChatFormatting.RED,
-                List.of(lore("Xem thông tin & kỹ năng Huyết Mạch", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_bloodline set 1"));
+                List.of(lore("Mở trang Huyết Mạch ngay trên Cuộn Tranh!", ChatFormatting.YELLOW)),
+                () -> switchInPlace(player, inv, actions, "bloodline"));
 
         // Center Column (13, 22, 31, 40)
         putBtn(inv, actions, 13, Items.ELYTRA, "🪽 Cánh 3D & 👁 Pháp Nhãn", ChatFormatting.AQUA,
@@ -215,26 +227,29 @@ public class VirtualGuiBridge {
                 List.of(lore("Chuyển đổi Thanh Skill (5–9) & Combo Chuột L/R", ChatFormatting.GRAY)),
                 () -> runAndRefreshInPlace(player, inv, actions, "nbkbridge skill toggle", "hub"));
 
-        putBtn(inv, actions, 40, Items.CHEST, "🎒 Nhẫn Trữ Vật Không Gian", ChatFormatting.LIGHT_PURPLE,
-                List.of(lore("Mở Kho Nhẫn Trữ Vật (từ xa mọi nơi)", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_bag set 1"));
+        putBtn(inv, actions, 40, Items.BUNDLE, "🎒 Nhẫn Trữ Vật Không Gian", ChatFormatting.LIGHT_PURPLE,
+                List.of(lore("Mở trang Kho Trữ Vật (vào thẳng Túi / Nhẫn / ×3!)", ChatFormatting.AQUA)),
+                () -> switchInPlace(player, inv, actions, "storage"));
 
         // Right Column (15, 24, 33, 42)
-        putBtn(inv, actions, 15, Items.LEAD, "🦊 Gọi / Thu Linh Thú 3D", ChatFormatting.AQUA,
-                List.of(lore("Triệu hồi hoặc thu hồi Bạn Đồng Hành 3D", ChatFormatting.GRAY)),
-                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 1", "hub"));
+        putBtn(inv, actions, 15, Items.LEAD, "🦊 Linh Thú 3D & Biến Thân", ChatFormatting.AQUA,
+                List.of(
+                        lore("Mở Hub Linh Thú (cũng mở nhanh bằng Shift + 3 Chuột Trái!)", ChatFormatting.YELLOW),
+                        lore("Bám Bay Fairy Tail · True Form Kero/Puck · Thân Thiết", ChatFormatting.GRAY)
+                ),
+                () -> switchInPlace(player, inv, actions, "pet"));
 
         putBtn(inv, actions, 24, Items.EMERALD, "⚖ Chợ Vạn Bảo Các", ChatFormatting.GREEN,
-                List.of(lore("Mở Chợ Liên Giới & Sàn Giao Dịch P2P", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_exchange set 1"));
+                List.of(lore("Mở THẲNG Chợ Liên Giới & Sàn P2P!", ChatFormatting.AQUA)),
+                () -> openAltarDirectly(player, "trigger eg_exchange set 1", "eg_exch_box"));
 
         putBtn(inv, actions, 33, Items.GOLD_INGOT, "🏛 Đấu Giá Trường", ChatFormatting.YELLOW,
-                List.of(lore("Tham gia đấu giá bảo vật & Túi Mù", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_exchange set 4"));
+                List.of(lore("Mở THẲNG Đấu Giá Trường & Túi Mù!", ChatFormatting.AQUA)),
+                () -> openAltarDirectly(player, "trigger eg_exchange set 4", "eg_exch_box"));
 
-        putBtn(inv, actions, 42, Items.ENDER_CHEST, "🛡 Trang Bị & Khí Hải", ChatFormatting.LIGHT_PURPLE,
-                List.of(lore("Mở bảng 5 Ô Trang Bị Khí Hải 3D", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_equip set 1"));
+        putBtn(inv, actions, 42, Items.IRON_CHESTPLATE, "🛡 Trang Bị & Khí Hải", ChatFormatting.LIGHT_PURPLE,
+                List.of(lore("Mở THẲNG bảng 5 Ô Trang Bị Khí Hải 3D!", ChatFormatting.AQUA)),
+                () -> openAltarDirectly(player, "trigger eg_equip set 1", "eg_equip_altar"));
 
         // Lower Scroll Row 7 (slots 64..70 — safely inside parchment, NEVER overlapping bottom border!)
         putBtn(inv, actions, 64, Items.WRITABLE_BOOK, "🏛 Tông Môn & Bang Hội", ChatFormatting.GOLD,
@@ -250,7 +265,7 @@ public class VirtualGuiBridge {
                 () -> switchInPlace(player, inv, actions, "settings"));
 
         if (isAdminPlayer(player)) {
-            putBtn(inv, actions, 67, Items.BEACON, "🛠 Bảng Test & Bảo Khố (Admin)", ChatFormatting.GOLD,
+            putBtn(inv, actions, 67, Items.TOTEM_OF_UNDYING, "🛠 Bảng Test & Bảo Khố (Admin)", ChatFormatting.GOLD,
                     List.of(lore("Mở Bảng Test Admin ngay trên Cuộn Tranh", ChatFormatting.YELLOW)),
                     () -> switchInPlace(player, inv, actions, "admin"));
         } else {
@@ -387,7 +402,7 @@ public class VirtualGuiBridge {
         int sVit = VersionCompat.getScore(server, name, "eg.s_vit", 0);
         int sEnd = VersionCompat.getScore(server, name, "eg.s_end", 0);
 
-        putBtn(inv, actions, 11, Items.PLAYER_HEAD, "✦ HỒ SƠ TU SĨ: " + name, ChatFormatting.GOLD,
+        putBtn(inv, actions, 11, Items.NETHER_STAR, "✦ HỒ SƠ TU SĨ: " + name, ChatFormatting.GOLD,
                 List.of(
                         lore("Cảnh Giới: Bước " + step + " · Cấp " + realm, ChatFormatting.AQUA),
                         lore("Tu Vi: " + exp + " / " + expMax + " (Dư: +" + supExp + ")", ChatFormatting.GREEN),
@@ -404,23 +419,28 @@ public class VirtualGuiBridge {
 
         putBtn(inv, actions, 14, Items.APPLE, "♥ Sinh Tồn & Khí Huyết", ChatFormatting.RED,
                 List.of(
-                        lore("Máu: " + hp + " / " + maxHp, ChatFormatting.WHITE),
-                        lore("Linh Lực: " + qi + " / " + qiMax + " (+" + qiRegen + "/s)", ChatFormatting.AQUA),
-                        lore("Thể Lực: " + stam + " / " + stamMax, ChatFormatting.YELLOW),
-                        lore("Nhục Thân: " + body, ChatFormatting.GOLD)
+                        lore("Máu: " + hp + " / " + maxHp + " (Sinh lực hiện tại/tối đa)", ChatFormatting.WHITE),
+                        lore("Linh Lực: " + qi + " / " + qiMax + " (+" + qiRegen + "/s · Dùng thi triển chiêu thức)", ChatFormatting.AQUA),
+                        lore("Thể Lực: " + stam + " / " + stamMax + " (Chạy nhanh, Lướt, Khinh Công)", ChatFormatting.YELLOW),
+                        lore("Nhục Thân: " + body + " (Sức bền thân xác & độ chịu đòn)", ChatFormatting.GOLD)
                 ), null);
 
         putBtn(inv, actions, 16, Items.IRON_SWORD, "⚔ Công Kích & Xuyên Phá", ChatFormatting.GOLD,
                 List.of(
-                        lore("Ngoại Công: " + extAtk + " │ Phá Giáp: " + armorPen + "%", ChatFormatting.RED),
-                        lore("Nội Tố: " + elemAtk + " │ Phá Thuẫn: " + shieldPen + "%", ChatFormatting.AQUA)
+                        lore("Công Kích: " + extAtk + " (ST đánh thường & chiêu vật lý)", ChatFormatting.RED),
+                        lore("Phá Phòng: " + armorPen + "% (Bỏ qua phòng thủ vật lý địch)", ChatFormatting.YELLOW),
+                        lore("Công Nguyên Tố: " + elemAtk + " (ST linh lực & ngũ hành)", ChatFormatting.AQUA),
+                        lore("Phá Thuẫn: " + shieldPen + "% (Xuyên khiên & hộ thể địch)", ChatFormatting.LIGHT_PURPLE)
                 ), null);
 
-        putBtn(inv, actions, 32, Items.SHIELD, "🛡 Bạo Kích & Phòng Thủ", ChatFormatting.GREEN,
+        putBtn(inv, actions, 32, Items.IRON_CHESTPLATE, "🛡 Chí Mạng & Phòng Thủ", ChatFormatting.GREEN,
                 List.of(
-                        lore("Hội Tâm: " + critRate + "% │ ST Bạo: " + critDmg + "%", ChatFormatting.YELLOW),
-                        lore("Cách Đáng: " + parry + "% │ Kháng Bạo: " + critRes + "%", ChatFormatting.GREEN),
-                        lore("Kháng Nguyên Tố: " + elemRes + "% │ Thần Thức: " + soul, ChatFormatting.LIGHT_PURPLE)
+                        lore("Chí Mạng: " + critRate + "% (Tỉ lệ nổ đòn chí mạng)", ChatFormatting.YELLOW),
+                        lore("ST Chí Mạng: " + critDmg + "% (Bội số ST khi nổ chí mạng)", ChatFormatting.GOLD),
+                        lore("Đỡ Đòn: " + parry + "% (Tỉ lệ chặn đòn giảm ST nhận)", ChatFormatting.GREEN),
+                        lore("Kháng Chí Mạng: " + critRes + "% (Giảm tỉ lệ bị địch chí mạng)", ChatFormatting.AQUA),
+                        lore("Kháng Nguyên Tố: " + elemRes + "% (Giảm ST nguyên tố nhận vào)", ChatFormatting.BLUE),
+                        lore("Thần Thức: " + soul + " (Uy lực Pháp Nhãn & khống chế)", ChatFormatting.LIGHT_PURPLE)
                 ), null);
 
         putBtn(inv, actions, 34, Items.REDSTONE, "🩸 Huyết Mạch Tiên Thiên", ChatFormatting.DARK_RED,
@@ -429,18 +449,18 @@ public class VirtualGuiBridge {
                         lore("Độ Thuần Khiết: " + blPure + "%", ChatFormatting.YELLOW),
                         lore("▶ Bấm để mở Chi Tiết Huyết Mạch", ChatFormatting.GRAY)
                 ),
-                () -> closeAndRun(player, "trigger eg_bloodline set 1"));
+                () -> openHubCanvasPage(player, "bloodline"));
 
         addNguDuyColumn(player, inv, actions, 56, Items.NETHERITE_SWORD, "⚔ Lực Lượng", sStr, ChatFormatting.RED,
-                "+0.8 Ngoại Công · +1.2% Phá Phòng · +1.5% Hội Thương", 11, 21);
+                "+0.8 Công Kích · +1.2% Phá Phòng · +1.5% ST Chí Mạng", 11, 21);
         addNguDuyColumn(player, inv, actions, 57, Items.HEART_OF_THE_SEA, "⚡ Khí Hải", sQi, ChatFormatting.AQUA,
-                "+3 Nội Công · +20 Linh Lực · +1.5 Hồi/s · +1.2% Phá Thuẫn", 12, 22);
+                "+3 Công Nguyên Tố · +20 Linh Lực · +1.5 Hồi/s · +1.2% Phá Thuẫn", 12, 22);
         addNguDuyColumn(player, inv, actions, 58, Items.FEATHER, "🍃 Thân Pháp", sAgi, ChatFormatting.GREEN,
-                "+1.5 Tốc Đánh · +1% Hội Thương · +1% Né · -CD Skill", 13, 23);
+                "+1.5 Tốc Đánh · +1% Chí Mạng · +1% Né · -CD Chiêu", 13, 23);
         addNguDuyColumn(player, inv, actions, 59, Items.GOLDEN_CHESTPLATE, "🛡 Căn Cốt", sVit, ChatFormatting.GOLD,
-                "+5 HP · +0.5% Kháng Bạo · +1% Kháng Tố · Miễn Choáng", 14, 24);
+                "+5 Máu · +0.5% Kháng Chí Mạng · +1% Kháng Nguyên Tố", 14, 24);
         addNguDuyColumn(player, inv, actions, 60, Items.SLIME_BALL, "💪 Nại Lực", sEnd, ChatFormatting.YELLOW,
-                "+10 Thể Lực · +0.5 Hồi/s · +1% Kháng Bạo · Phản Chấn", 15, 25);
+                "+10 Thể Lực · +0.5 Hồi/s · +1% Kháng Chí Mạng · Phản Chấn", 15, 25);
 
         // Row 8 corners (slots 72 & 80 — safely above bottom scroll border!)
         putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
@@ -543,7 +563,7 @@ public class VirtualGuiBridge {
                 List.of(lore("Đổi biểu tượng Thể Lực góc 1/4 trên phải", ChatFormatting.GRAY)),
                 () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_stam set 1", "settings"));
 
-        putBtn(inv, actions, 24, Items.SHIELD, allyAssist == 1 ? "⚔ Hộ Đạo Đánh Theo Chủ: BẬT" : "🛡 Hộ Đạo Đánh Theo Chủ: TẮT",
+        putBtn(inv, actions, 24, Items.IRON_CHESTPLATE, allyAssist == 1 ? "⚔ Hộ Đạo Đánh Theo Chủ: BẬT" : "🛡 Hộ Đạo Đánh Theo Chủ: TẮT",
                 allyAssist == 1 ? ChatFormatting.GREEN : ChatFormatting.YELLOW,
                 List.of(lore("Chuyển chế độ hỗ trợ tấn công của Linh Thú / Hộ Vệ", ChatFormatting.GRAY)),
                 () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_menu set 7", "settings"));
@@ -578,10 +598,10 @@ public class VirtualGuiBridge {
             return;
         }
 
-        putBtn(inv, actions, 11, Items.ENDER_CHEST, "📦 Bảo Khố Sáng Tạo 3D", ChatFormatting.GOLD,
-                List.of(lore("Mở Bảo Khố 5 Trang chứa toàn bộ Pháp Bảo & Đan Dược", ChatFormatting.GRAY)),
-                () -> closeAndRun(player, "trigger eg_kit set 1"));
-        putBtn(inv, actions, 12, Items.CHEST, "🎁 Nhận 5 Rương Kit Tiên Nghịch", ChatFormatting.AQUA,
+        putBtn(inv, actions, 11, Items.SHULKER_SHELL, "📦 Bảo Khố Sáng Tạo 3D", ChatFormatting.GOLD,
+                List.of(lore("Mở THẲNG Bảo Khố 5 Trang chứa toàn bộ Pháp Bảo & Đan Dược", ChatFormatting.AQUA)),
+                () -> openAltarDirectly(player, "trigger eg_kit set 1", "eg_kit_vault"));
+        putBtn(inv, actions, 12, Items.BUNDLE, "🎁 Nhận 5 Rương Kit Tiên Nghịch", ChatFormatting.AQUA,
                 List.of(lore("Trao 5 Shulker Box đầy đủ trang bị test", ChatFormatting.GRAY)),
                 () -> runAndRefreshInPlace(player, inv, actions, "function tien_nghich:give_kit", "admin"));
         putBtn(inv, actions, 13, Items.EXPERIENCE_BOTTLE, "⚡ +1000 Tu Vi & +500 Linh Lực", ChatFormatting.YELLOW,
@@ -600,7 +620,7 @@ public class VirtualGuiBridge {
         putBtn(inv, actions, 30, Items.NETHERITE_SWORD, "👹 Gọi Mini-Boss & NPC", ChatFormatting.RED,
                 List.of(lore("Huyền Pháp Lão Tổ & các NPC Tiên Nghịch", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_test set 3"));
-        putBtn(inv, actions, 31, Items.BEACON, "🤖 Thử Hệ Thống Bí Ẩn", ChatFormatting.LIGHT_PURPLE,
+        putBtn(inv, actions, 31, Items.TOTEM_OF_UNDYING, "🤖 Thử Hệ Thống Bí Ẩn", ChatFormatting.LIGHT_PURPLE,
                 List.of(lore("Mở khóa Ký Chủ & Không Gian Hệ Thống", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_test set 4"));
         putBtn(inv, actions, 32, Items.COMPASS, "🗿 Dựng Bia Thiên Cơ Bảng", ChatFormatting.AQUA,
@@ -609,6 +629,22 @@ public class VirtualGuiBridge {
         putBtn(inv, actions, 33, Items.LEAD, "🦟⚡ Gọi Linh Thú Dạng 2", ChatFormatting.GOLD,
                 List.of(lore("Tử Kim Văn Vương & Lôi Hoàng Thiềm", ChatFormatting.GRAY)),
                 () -> closeAndRun(player, "trigger eg_test set 7"));
+
+        putBtn(inv, actions, 47, Items.LIME_DYE, "⏱ RealTime: TEST MODE BẬT", ChatFormatting.GREEN,
+                List.of(lore("Khóa=15s · Tua về thực=10s · Xác nhận giường=1s", ChatFormatting.YELLOW)),
+                () -> runAndRefreshInPlace(player, inv, actions, "rt test on", "admin"));
+        putBtn(inv, actions, 48, Items.GRAY_DYE, "⏱ RealTime: TEST MODE TẮT", ChatFormatting.GRAY,
+                List.of(lore("Trả về cấu hình gốc 60 phút / 120s", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "rt test off", "admin"));
+        putBtn(inv, actions, 49, Items.GOLD_NUGGET, "🔓 Mở Khóa Ngủ 60p", ChatFormatting.AQUA,
+                List.of(lore("Gỡ OVERRIDE_HOLD tức thì để test ngủ tiếp", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "rt test unlock", "admin"));
+        putBtn(inv, actions, 50, Items.CLOCK, "☀ Test Ban Ngày (6000)", ChatFormatting.YELLOW,
+                List.of(lore("Đặt trời trưa & gỡ khóa để test ngủ ngày", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "rt test day", "admin"));
+        putBtn(inv, actions, 51, Items.ENDER_EYE, "🌙 Test Ban Đêm (14000)", ChatFormatting.BLUE,
+                List.of(lore("Đặt trời đêm & gỡ khóa để test ngủ đêm", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "rt test night", "admin"));
 
         putBtn(inv, actions, 66, Items.REDSTONE_TORCH, "🔇 Bật/Tắt Dòng Trigger Chat", ChatFormatting.YELLOW,
                 List.of(lore("Ẩn/Hiện dòng Triggered [...] trong khung chat", ChatFormatting.GRAY)),
@@ -660,10 +696,159 @@ public class VirtualGuiBridge {
         player.containerMenu.broadcastChanges();
     }
 
+    // =========================================================================
+    // PAGE 7: HUB LINH THU 3D (ALSO OPENED BY SHIFT + 3 LEFT-CLICKS!)
+    // =========================================================================
+    private void populatePetScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
+
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        String name = player.getScoreboardName();
+        int carry = VersionCompat.getScore(server, name, "eg.pet_carry", 0);
+        int energy = VersionCompat.getScore(server, name, "eg.pet_energy", 100);
+        int affLv = VersionCompat.getScore(server, name, "eg.pet_aff_lv", 1);
+
+        putBtn(inv, actions, 4, Items.NETHER_STAR, "🐾 TRUNG TÂM LINH THÚ 3D", ChatFormatting.GOLD,
+                List.of(
+                        lore("Mở nhanh bất cứ lúc nào: Shift + 3 Chuột Trái liên tục!", ChatFormatting.AQUA),
+                        lore("Thân Thiết Lv" + affLv + " │ Năng Lượng Ma Thuật: " + energy + "/100", ChatFormatting.YELLOW),
+                        lore("Trạng thái Bám Bay: " + (carry == 1 ? "ĐANG BAY" : "NGHỈ"), carry == 1 ? ChatFormatting.GREEN : ChatFormatting.GRAY)
+                ), null);
+
+        putBtn(inv, actions, 20, Items.LEAD, "🦊 Gọi / Thu Linh Thú Đang Chọn", ChatFormatting.AQUA,
+                List.of(lore("Triệu hồi hoặc thu hồi bạn đồng hành 3D", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 1", "pet"));
+
+        putBtn(inv, actions, 22, Items.FEATHER, carry == 1 ? "🪽 Aera Bám Bay: ĐANG BẬT (Bấm Thả)" : "🪽 Aera Bám Bay (Fairy Tail)", ChatFormatting.AQUA,
+                List.of(
+                        lore("Happy / Carla / Panther Lily bám sát lưng nhấc bay", ChatFormatting.GRAY),
+                        lore("Trên không Shift + Space: Thả nhanh (bắt gần đất, ≤2.5 tim ST)", ChatFormatting.YELLOW)
+                ),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 29", "pet"));
+
+        putBtn(inv, actions, 24, Items.SADDLE, "🦁 True Form (Keroberos / Puck)", ChatFormatting.GOLD,
+                List.of(
+                        lore("Biến thân / Thu hồi dạng True Form để cưỡi & bay", ChatFormatting.YELLOW),
+                        lore("Yêu cầu Thân Thiết Lv5 (hoặc Admin test trực tiếp)", ChatFormatting.GRAY)
+                ),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 28", "pet"));
+
+        putBtn(inv, actions, 29, Items.BONE, "🔄 Chuyển Trạng Thái Đi / Ngồi / Bay", ChatFormatting.GREEN,
+                List.of(lore("Đổi hành vi đi theo, ngồi nghỉ hoặc bay tự nhiên", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 2", "pet"));
+
+        putBtn(inv, actions, 31, Items.GHAST_TEAR, "🎭 Chọn Dạng / Đổi Pet 3D", ChatFormatting.LIGHT_PURPLE,
+                List.of(lore("Mở danh sách chọn 10 Pet 3D & Pet Vanilla", ChatFormatting.GRAY)),
+                () -> closeAndRun(player, "trigger eg_pet set 10"));
+
+        putBtn(inv, actions, 33, Items.APPLE, "🍖 Cho Ăn / Tăng Thân Thiết", ChatFormatting.GOLD,
+                List.of(lore("Tăng điểm Thân Thiết mở khóa True Form & quà tặng", ChatFormatting.GRAY)),
+                () -> runAndRefreshInPlace(player, inv, actions, "trigger eg_pet set 30", "pet"));
+
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính (không đóng Hub)", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+                List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
+                player::closeContainer);
+    }
+
+    // =========================================================================
+    // PAGE 8: KHO KHI HAI & TRU VAT (DIRECT OPEN!)
+    // =========================================================================
+    private void populateStorageScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
+
+        putBtn(inv, actions, 4, Items.BUNDLE, "🌌 KHO KHÔNG GIAN & TRỮ VẬT", ChatFormatting.LIGHT_PURPLE,
+                List.of(lore("Mở THẲNG từng kho đồ — không qua entity trung gian!", ChatFormatting.AQUA)), null);
+
+        putBtn(inv, actions, 20, Items.BUNDLE, "🎒 Mở Kho Túi (Khí Hải Ô 1)", ChatFormatting.AQUA,
+                List.of(lore("Mở trực tiếp Túi Trữ Vật gắn trên Khí Hải", ChatFormatting.GRAY)),
+                () -> openAltarDirectly(player, "trigger eg_bag set 21", "eg_spatial_bag"));
+        putBtn(inv, actions, 22, Items.AMETHYST_SHARD, "💍 Mở Kho Nhẫn (Khí Hải Ô 2)", ChatFormatting.LIGHT_PURPLE,
+                List.of(lore("Mở trực tiếp Nhẫn Trữ Vật gắn trên Khí Hải", ChatFormatting.GRAY)),
+                () -> openAltarDirectly(player, "trigger eg_bag set 22", "eg_spatial_bag"));
+        putBtn(inv, actions, 24, Items.NETHER_STAR, "🌌 Mở Chí Bảo ×3 (Khí Hải Ô 3)", ChatFormatting.GOLD,
+                List.of(lore("Mở trực tiếp Không Gian Thiên Nghịch Châu 75 Ô", ChatFormatting.GRAY)),
+                () -> openAltarDirectly(player, "trigger eg_bag set 23", "eg_spatial_bag"));
+        putBtn(inv, actions, 31, Items.IRON_CHESTPLATE, "🛡 Mở Đài Khí Hải (5 Pháp Bảo + 3 Kho)", ChatFormatting.GREEN,
+                List.of(lore("Mở thẳng giao diện quản lý Trang Bị & Khí Hải", ChatFormatting.GRAY)),
+                () -> openAltarDirectly(player, "trigger eg_equip set 1", "eg_equip_altar"));
+
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+                List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
+                player::closeContainer);
+    }
+
+    // =========================================================================
+    // PAGE 9: HUYET MACH TIEN THIEN (IN-PLACE!)
+    // =========================================================================
+    private void populateBloodlineScroll(ServerPlayer player, SimpleContainer inv, Map<Integer, Runnable> actions) {
+        inv.clearContent();
+        actions.clear();
+
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        String name = player.getScoreboardName();
+        int blTier = VersionCompat.getScore(server, name, "eg.bl1_tier", 0);
+        int blPure = VersionCompat.getScore(server, name, "eg.bl1_purity", 0);
+
+        putBtn(inv, actions, 4, Items.REDSTONE, "🩸 HUYẾT MẠCH TIÊN THIÊN", ChatFormatting.RED,
+                List.of(
+                        lore("Huyết Mạch Ô 1: Bậc " + blTier, ChatFormatting.GOLD),
+                        lore("Độ Thuần Khiết: " + blPure + "%", ChatFormatting.YELLOW)
+                ), null);
+
+        putBtn(inv, actions, 22, Items.BOOK, "📜 Xem Bảng Chi Tiết Huyết Mạch", ChatFormatting.AQUA,
+                List.of(lore("Hiện đầy đủ kỹ năng, nhánh & nâng bậc Huyết Mạch", ChatFormatting.GRAY)),
+                () -> closeAndRun(player, "trigger eg_bloodline set 1"));
+
+        putBtn(inv, actions, 72, Items.ARROW, "◀ Về Trung Tâm Tu Tiên", ChatFormatting.YELLOW,
+                List.of(lore("Quay lại Cuộn Tranh Chính", ChatFormatting.GRAY)),
+                () -> switchInPlace(player, inv, actions, "hub"));
+        putBtn(inv, actions, 80, Items.OAK_DOOR, "✖ Đóng Cuộn Tranh", ChatFormatting.GRAY,
+                List.of(lore("Đóng giao diện", ChatFormatting.GRAY)),
+                player::closeContainer);
+    }
+
     private void closeAndRun(ServerPlayer player, String cmd) {
         MinecraftServer server = ((ServerLevel) player.level()).getServer();
         player.closeContainer();
         server.execute(() -> runDatapackCmd(player, cmd));
+    }
+
+    /**
+     * Standing Rule: Hub buttons for Altars/Stations MUST open the GUI directly,
+     * never leave the player staring at an entity they have to right-click again!
+     */
+    private void openAltarDirectly(ServerPlayer player, String triggerCmd, String cartTag) {
+        MinecraftServer server = ((ServerLevel) player.level()).getServer();
+        player.closeContainer();
+        server.execute(() -> {
+            runDatapackCmd(player, triggerCmd);
+            server.execute(() -> {
+                if (!(player.level() instanceof ServerLevel sl)) return;
+                AABB box = player.getBoundingBox().inflate(7.0);
+                List<Entity> carts = sl.getEntitiesOfClass(Entity.class, box,
+                        e -> VersionCompat.hasTag(e, cartTag) && e instanceof MenuProvider);
+                if (!carts.isEmpty()) {
+                    Entity nearest = carts.get(0);
+                    double bestDist = nearest.distanceToSqr(player);
+                    for (int i = 1; i < carts.size(); i++) {
+                        double d = carts.get(i).distanceToSqr(player);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            nearest = carts.get(i);
+                        }
+                    }
+                    player.openMenu((MenuProvider) nearest);
+                }
+            });
+        });
     }
 
     private void runDatapackCmd(ServerPlayer player, String cmd) {

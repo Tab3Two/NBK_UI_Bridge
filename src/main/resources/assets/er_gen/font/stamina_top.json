@@ -4,14 +4,14 @@
       "type": "space",
       "advances": {
         "": 215,
-        "": -240
+        "": -239
       }
     },
     {
       "type": "bitmap",
       "file": "er_gen:font/stamina_top.png",
-      "ascent": 14,
-      "height": 24,
+      "ascent": 7,
+      "height": 22,
       "chars": [
         "",
         "",

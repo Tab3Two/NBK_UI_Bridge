@@ -28,6 +28,7 @@ public class NBKUiBridgeMod implements ModInitializer {
         combatEngine = new DualCombatEngine(config);
         abodeGuard = new CircularAbodeGuard(config);
         guiBridge = new VirtualGuiBridge(config);
+        combatEngine.setGuiBridge(guiBridge);
         movementEngine = new MovementPhysicsEngine(config, combatEngine, guiBridge);
         fairyTailFlightEngine = new FairyTailFlightEngine(config);
 

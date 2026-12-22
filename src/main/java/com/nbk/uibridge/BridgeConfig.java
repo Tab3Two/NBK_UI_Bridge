@@ -108,7 +108,7 @@ public class BridgeConfig {
 
     // === NTH Stamina Economy (Vanilla Sprint + Water Walk + Progressive Ramp Regen) ===
     public boolean enableVanillaSprintStamina = true;
-    public int sprintStamTickInterval = 5;   // -1 stamina every 5 ticks (~4/s) while sprinting
+    public int sprintStamTickInterval = 7;   // -1 stamina every 7 ticks (~2.85/s, -30% vs v1.4) while sprinting
     public boolean enableWaterWalk = true;
     public int waterWalkStamTickInterval = 3; // -1 stamina every 3 ticks (~6.6/s) while running on water
     public int stamRegenDelayDash = 20;

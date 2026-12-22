@@ -37,18 +37,59 @@ public class DualCombatEngine {
         String comboBuffer = "";
         int comboTicksLeft = 0;
         long lastInputTick = -10L;
+        int shiftLmbTaps = 0;
+        int shiftLmbWindowTicks = 0;
+        int shiftLmbCooldown = 0;
     }
 
     private final BridgeConfig config;
+    private VirtualGuiBridge guiBridge;
     private final Map<UUID, CombatState> states = new HashMap<>();
 
     public DualCombatEngine(BridgeConfig config) {
         this.config = config;
     }
 
+    public void setGuiBridge(VirtualGuiBridge guiBridge) {
+        this.guiBridge = guiBridge;
+    }
+
+    private boolean handleShiftTripleLmb(ServerPlayer sp) {
+        if (!sp.isShiftKeyDown()) return false;
+        CombatState st = states.computeIfAbsent(sp.getUUID(), id -> new CombatState());
+        if (st.shiftLmbCooldown > 0) return false;
+        long now = sp.level().getGameTime();
+        if (now - st.lastInputTick < 2L) return false;
+        st.lastInputTick = now;
+
+        if (st.shiftLmbWindowTicks <= 0) {
+            st.shiftLmbTaps = 1;
+        } else {
+            st.shiftLmbTaps++;
+        }
+        st.shiftLmbWindowTicks = 24;
+
+        if (st.shiftLmbTaps >= 3) {
+            st.shiftLmbTaps = 0;
+            st.shiftLmbWindowTicks = 0;
+            st.shiftLmbCooldown = 20;
+            if (guiBridge != null && config.enableVirtualGui) {
+                guiBridge.openMenu(sp, "pet");
+            } else {
+                VersionCompat.sendChat(sp, Component.literal("🐾 [Linh Thú 3D] Dùng /trigger eg_pet để mở điều khiển nhanh!")
+                        .withStyle(ChatFormatting.AQUA));
+            }
+            return true;
+        }
+        return false;
+    }
+
     public void registerEvents() {
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!config.enableDualCombat || world.isClientSide() || !(player instanceof ServerPlayer sp)) {
+                return InteractionResult.PASS;
+            }
+            if (handleShiftTripleLmb(sp)) {
                 return InteractionResult.PASS;
             }
             if (isCombatActive(sp)) {
@@ -59,6 +100,9 @@ public class DualCombatEngine {
 
         AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
             if (!config.enableDualCombat || world.isClientSide() || !(player instanceof ServerPlayer sp)) {
+                return InteractionResult.PASS;
+            }
+            if (handleShiftTripleLmb(sp)) {
                 return InteractionResult.PASS;
             }
             if (isCombatActive(sp)) {
@@ -86,7 +130,13 @@ public class DualCombatEngine {
         if (!config.enableDualCombat) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             CombatState st = states.get(player.getUUID());
-            if (st != null && st.comboTicksLeft > 0) {
+            if (st == null) continue;
+            if (st.shiftLmbWindowTicks > 0) {
+                st.shiftLmbWindowTicks--;
+                if (st.shiftLmbWindowTicks == 0) st.shiftLmbTaps = 0;
+            }
+            if (st.shiftLmbCooldown > 0) st.shiftLmbCooldown--;
+            if (st.comboTicksLeft > 0) {
                 if (!isHeldWeapon(player.getMainHandItem())) {
                     st.comboBuffer = "";
                     st.comboTicksLeft = 0;

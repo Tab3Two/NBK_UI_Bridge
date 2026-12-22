@@ -44,6 +44,7 @@ public class MovementPhysicsEngine {
         boolean wasSprint;
         int shiftHoldTicks;
         int airTicks;
+        int groundGraceTicks;
 
         // Out-of-combat 3-stage Dash
         int dashCooldown;
@@ -83,7 +84,8 @@ public class MovementPhysicsEngine {
         int fullStamTicks;
         boolean wasExhausted;
         boolean wasHudVisible;
-        ServerBossEvent stamBossBar;
+        ServerBossEvent stamGaugeBar;
+        ServerBossEvent qgBossBar;
 
         // 2x / 3x Shift Gesture state
         int gestureTaps;
@@ -130,9 +132,15 @@ public class MovementPhysicsEngine {
 
     public void onPlayerDisconnect(UUID uuid) {
         MoveState st = states.remove(uuid);
-        if (st != null && st.stamBossBar != null) {
-            st.stamBossBar.removeAllPlayers();
-            st.stamBossBar.setVisible(false);
+        if (st != null) {
+            if (st.stamGaugeBar != null) {
+                st.stamGaugeBar.removeAllPlayers();
+                st.stamGaugeBar.setVisible(false);
+            }
+            if (st.qgBossBar != null) {
+                st.qgBossBar.removeAllPlayers();
+                st.qgBossBar.setVisible(false);
+            }
         }
     }
 
@@ -253,27 +261,31 @@ public class MovementPhysicsEngine {
         VersionCompat.setScore(server, name, "eg.stam_exhaust", st.exhaustTicks);
 
         int qgCharge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
-        boolean showTopHud = hudVisible || st.qgActive || qgCharge > 0;
-        if (st.stamTickCounter % 2 == 0 || !showTopHud) {
-            updateTopRightHud(server, player, st, stam, stamMax, qgCharge, showTopHud);
+        boolean showStamHud = hudVisible;
+        boolean showQgHud = st.qgActive;
+        if (st.stamTickCounter % 2 == 0 || !showStamHud || !showQgHud) {
+            updateStaminaGaugeBar(server, player, st, stam, stamMax, showStamHud);
+            updateKhinhCongBossBar(player, st, qgCharge, showQgHud);
         }
         st.wasHudVisible = hudVisible;
     }
 
-    private void updateTopRightHud(MinecraftServer server, ServerPlayer player, MoveState st,
-                                   int stam, int stamMax, int qgCharge, boolean visible) {
+    /**
+     * Separate Stamina Hex/Ring Gauge Bossbar (upper-right 1/4, NEVER overlaps Dai Khinh Cong text!).
+     */
+    private void updateStaminaGaugeBar(MinecraftServer server, ServerPlayer player, MoveState st, int stam, int stamMax, boolean visible) {
         if (!visible) {
-            if (st.stamBossBar != null) {
-                st.stamBossBar.removePlayer(player);
-                st.stamBossBar.setVisible(false);
+            if (st.stamGaugeBar != null) {
+                st.stamGaugeBar.removePlayer(player);
+                st.stamGaugeBar.setVisible(false);
             }
             return;
         }
-        if (st.stamBossBar == null) {
-            st.stamBossBar = new ServerBossEvent(
+        if (st.stamGaugeBar == null) {
+            st.stamGaugeBar = new ServerBossEvent(
                     UUID.randomUUID(),
                     Component.empty(),
-                    BossEvent.BossBarColor.BLUE,
+                    BossEvent.BossBarColor.WHITE,
                     BossEvent.BossBarOverlay.PROGRESS
             );
         }
@@ -288,29 +300,53 @@ public class MovementPhysicsEngine {
         if (!VersionCompat.isBedrockPlayer(player)) {
             Style topFont = VersionCompat.applyFont(Style.EMPTY.withColor(ChatFormatting.WHITE), "er_gen", "stamina_top");
             title.append(Component.literal("\uE680" + glyph + "\uE681").withStyle(topFont));
-        }
-        ChatFormatting stamCol = (st.exhaustTicks > 0) ? ChatFormatting.RED
-                : (step <= 4 ? ChatFormatting.YELLOW : ChatFormatting.AQUA);
-        title.append(Component.literal("⚡ Thể Lực " + stam + "/" + stamMax).withStyle(stamCol, ChatFormatting.BOLD));
-        if (qgCharge > 0 || st.qgActive) {
-            boolean ready = qgCharge >= config.qgUltimateChargeRequired;
-            title.append(Component.literal(" │ ★ Đại Khinh Công " + buildChargeBar(qgCharge, config.qgUltimateChargeRequired))
-                    .withStyle(ready ? ChatFormatting.GOLD : ChatFormatting.GREEN));
+        } else {
+            ChatFormatting stamCol = (st.exhaustTicks > 0) ? ChatFormatting.RED
+                    : (step <= 4 ? ChatFormatting.YELLOW : ChatFormatting.AQUA);
+            title.append(Component.literal("⚡ " + stam + "/" + stamMax).withStyle(stamCol, ChatFormatting.BOLD));
         }
 
-        float progress = (st.qgActive || qgCharge > 0)
-                ? Math.max(0.0f, Math.min(1.0f, (float) qgCharge / Math.max(1, config.qgUltimateChargeRequired)))
-                : Math.max(0.0f, Math.min(1.0f, (float) stam / Math.max(1, stamMax)));
-        BossEvent.BossBarColor barColor = (st.exhaustTicks > 0) ? BossEvent.BossBarColor.RED
-                : ((qgCharge >= config.qgUltimateChargeRequired) ? BossEvent.BossBarColor.YELLOW
-                : (st.qgActive ? BossEvent.BossBarColor.GREEN : BossEvent.BossBarColor.BLUE));
+        st.stamGaugeBar.setName(title);
+        st.stamGaugeBar.setColor(BossEvent.BossBarColor.WHITE);
+        st.stamGaugeBar.setProgress(0.0f);
+        st.stamGaugeBar.setVisible(true);
+        if (!st.stamGaugeBar.getPlayers().contains(player)) {
+            st.stamGaugeBar.addPlayer(player);
+        }
+    }
 
-        st.stamBossBar.setName(title);
-        st.stamBossBar.setColor(barColor);
-        st.stamBossBar.setProgress(progress);
-        st.stamBossBar.setVisible(true);
-        if (!st.stamBossBar.getPlayers().contains(player)) {
-            st.stamBossBar.addPlayer(player);
+    /**
+     * Separate Dai Khinh Cong Bossbar — STRICTLY visible ONLY while actively in Khinh Cong (st.qgActive == true)!
+     */
+    private void updateKhinhCongBossBar(ServerPlayer player, MoveState st, int qgCharge, boolean visible) {
+        if (!visible) {
+            if (st.qgBossBar != null) {
+                st.qgBossBar.removePlayer(player);
+                st.qgBossBar.setVisible(false);
+            }
+            return;
+        }
+        if (st.qgBossBar == null) {
+            st.qgBossBar = new ServerBossEvent(
+                    UUID.randomUUID(),
+                    Component.empty(),
+                    BossEvent.BossBarColor.GREEN,
+                    BossEvent.BossBarOverlay.PROGRESS
+            );
+        }
+
+        boolean ready = qgCharge >= config.qgUltimateChargeRequired;
+        Component label = ready
+                ? Component.literal("★ ĐẠI KHINH CÔNG SẴN SÀNG! (Nhảy Space → Thức 5)").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                : Component.literal("★ Đại Khinh Công " + buildChargeBar(qgCharge, config.qgUltimateChargeRequired)).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD);
+
+        float progress = Math.max(0.0f, Math.min(1.0f, (float) qgCharge / Math.max(1, config.qgUltimateChargeRequired)));
+        st.qgBossBar.setName(label);
+        st.qgBossBar.setColor(ready ? BossEvent.BossBarColor.YELLOW : BossEvent.BossBarColor.GREEN);
+        st.qgBossBar.setProgress(progress);
+        st.qgBossBar.setVisible(true);
+        if (!st.qgBossBar.getPlayers().contains(player)) {
+            st.qgBossBar.addPlayer(player);
         }
     }
 
@@ -467,12 +503,14 @@ public class MovementPhysicsEngine {
             }
             st.airTicks = 0;
             st.airChargeTicks = 0;
+            st.groundGraceTicks = 4;
             if (st.qgStage != 0) {
                 st.qgStage = 0;
                 VersionCompat.setScore(server, name, "eg.qg_stage", 0);
             }
         } else {
             st.airTicks++;
+            if (st.groundGraceTicks > 0) st.groundGraceTicks--;
             st.landingGraceTicks = 0;
 
             if (st.qgActive && !st.qgQuickLanding) {
@@ -535,19 +573,20 @@ public class MovementPhysicsEngine {
                     st.doubleSpaceWindow = config.combatQgDoubleSpaceWindowTicks;
                 }
             }
-            // C. OUT-OF-COMBAT KHINH CONG
+            // C. OUT-OF-COMBAT KHINH CONG (strictly requires Dang Khong launch first!)
             else if (!inCombat) {
-                // C1. Ground Launch (Dang Khong): On ground + Look Up (<= -50 deg) + Hold Shift + Space
-                if (jumpEdge && onGround && keys.shift() && player.getXRot() <= -50.0f && st.qgCooldown == 0) {
+                // C1. Ground Launch (Dang Khong): Ground (or 4-tick grace) + Look Up (<= -40 deg) + Hold Shift + Space
+                if (jumpEdge && (onGround || st.groundGraceTicks > 0) && keys.shift() && player.getXRot() <= -40.0f && st.qgCooldown == 0 && !st.qgActive) {
                     executeGroundLaunch(server, player, st);
                 }
-                // C2. Mid-Air Space:
-                //     - Look Up (<= -50 deg) + Space -> Special Ascend (Thang Khong: altitude boost + reset chain!)
-                //     - Level / Down (> -50 deg) + Space -> Stages 1..4 (2-Axis Yaw + gentle Y lift) or Stage 5 (Dai Khinh Cong)!
-                else if (jumpEdge && !onGround && st.airTicks >= 2 && st.qgCooldown == 0) {
-                    if (player.getXRot() <= -50.0f && st.qgSpecialCooldown == 0) {
+                // C2. Mid-Air Space (ONLY when st.qgActive == true — prevents accidental double-space flight!):
+                //     - Look Up (<= -40 deg) + Space -> Special Ascend (Thang Khong: altitude boost + reset chain!)
+                //     - Level / Down (> -40 deg) + Space -> Stages 1..4 (2-Axis Yaw + gentle Y lift) or Stage 5 (Dai Khinh Cong)!
+                else if (jumpEdge && !onGround && st.qgActive && st.airTicks >= 2 && st.qgCooldown == 0) {
+                    int charge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
+                    if (player.getXRot() <= -40.0f && st.qgSpecialCooldown == 0) {
                         executeSpecialAscend(server, player, st);
-                    } else if (st.qgStage < 5) {
+                    } else if (st.qgStage < 5 || charge >= config.qgUltimateChargeRequired) {
                         executeKhinhCongStage(server, player, st);
                     }
                 }
@@ -787,7 +826,8 @@ public class MovementPhysicsEngine {
     // --- Out-of-Combat 5-Stage Khinh Cong (2-Axis Horizontal Yaw + Gentle Y Lift + Stage 5 Dai Khinh Cong) ---
     private void executeKhinhCongStage(MinecraftServer server, ServerPlayer player, MoveState st) {
         String name = player.getScoreboardName();
-        int nextStage = st.qgStage + 1;
+        int charge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
+        int nextStage = (charge >= config.qgUltimateChargeRequired) ? 5 : (st.qgStage + 1);
         int stam = VersionCompat.getScore(server, name, "eg.stam", 100);
         int exhaust = VersionCompat.getScore(server, name, "eg.stam_exhaust", 0);
         if (exhaust > 0 || stam < 6) {
@@ -796,7 +836,6 @@ public class MovementPhysicsEngine {
         }
 
         if (nextStage == 5) {
-            int charge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
             if (charge < config.qgUltimateChargeRequired) {
                 playSound(player, SoundEvents.VILLAGER_NO, 0.6f, 0.85f);
                 VersionCompat.sendActionBar(player,
