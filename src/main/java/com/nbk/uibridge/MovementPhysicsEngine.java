@@ -503,7 +503,7 @@ public class MovementPhysicsEngine {
             }
             st.airTicks = 0;
             st.airChargeTicks = 0;
-            st.groundGraceTicks = 4;
+            st.groundGraceTicks = 5;
             if (st.qgStage != 0) {
                 st.qgStage = 0;
                 VersionCompat.setScore(server, name, "eg.qg_stage", 0);
@@ -575,18 +575,21 @@ public class MovementPhysicsEngine {
             }
             // C. OUT-OF-COMBAT KHINH CONG (strictly requires Dang Khong launch first!)
             else if (!inCombat) {
-                // C1. Ground Launch (Dang Khong): Ground (or 4-tick grace) + Look Up (<= -40 deg) + Hold Shift + Space
-                if (jumpEdge && (onGround || st.groundGraceTicks > 0) && keys.shift() && player.getXRot() <= -40.0f && st.qgCooldown == 0 && !st.qgActive) {
+                // C1. Ground Launch (Dang Khong): Ground (or 5-tick grace) + Look Up (<= -28 deg) + Hold Shift + Space
+                if (jumpEdge && (onGround || st.groundGraceTicks > 0) && keys.shift() && player.getXRot() <= -28.0f && st.qgCooldown == 0 && !st.qgActive) {
                     executeGroundLaunch(server, player, st);
                 }
                 // C2. Mid-Air Space (ONLY when st.qgActive == true — prevents accidental double-space flight!):
-                //     - Look Up (<= -40 deg) + Space -> Special Ascend (Thang Khong: altitude boost + reset chain!)
-                //     - Level / Down (> -40 deg) + Space -> Stages 1..4 (2-Axis Yaw + gentle Y lift) or Stage 5 (Dai Khinh Cong)!
+                //     - If Dai Khinh Cong is 100% charged -> IMMEDIATELY trigger Stage 5 (no need for stages 1..4!)
+                //     - Look Up (<= -35 deg) + Space -> Special Ascend (Thang Khong: altitude boost + reset chain!)
+                //     - Level / Down (> -35 deg) + Space -> Stages 1..4 (2-Axis Yaw + gentle Y lift)
                 else if (jumpEdge && !onGround && st.qgActive && st.airTicks >= 2 && st.qgCooldown == 0) {
                     int charge = VersionCompat.getScore(server, name, "eg.qg_charge", 0);
-                    if (player.getXRot() <= -40.0f && st.qgSpecialCooldown == 0) {
+                    if (charge >= config.qgUltimateChargeRequired) {
+                        executeKhinhCongStage(server, player, st);
+                    } else if (player.getXRot() <= -35.0f && st.qgSpecialCooldown == 0) {
                         executeSpecialAscend(server, player, st);
-                    } else if (st.qgStage < 5 || charge >= config.qgUltimateChargeRequired) {
+                    } else if (st.qgStage < 5) {
                         executeKhinhCongStage(server, player, st);
                     }
                 }

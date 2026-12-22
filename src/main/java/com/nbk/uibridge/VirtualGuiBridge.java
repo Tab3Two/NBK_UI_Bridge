@@ -67,6 +67,22 @@ public class VirtualGuiBridge {
     public void onServerTick(MinecraftServer server) {
         if (!config.enableVirtualGui) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            // Fix 6: Intercept red [X] close button in datapack chest GUIs and close immediately!
+            if (player.containerMenu != player.inventoryMenu) {
+                ItemStack carried = player.containerMenu.getCarried();
+                if (carried != null && !carried.isEmpty()) {
+                    Identifier model = carried.get(DataComponents.ITEM_MODEL);
+                    Component cname = carried.get(DataComponents.CUSTOM_NAME);
+                    boolean isCloseBtn = (model != null && model.toString().equals("er_gen:gui_btn_close"))
+                            || (cname != null && cname.getString().contains("[Đóng"));
+                    if (isCloseBtn) {
+                        player.containerMenu.setCarried(ItemStack.EMPTY);
+                        player.closeContainer();
+                        playClick(player, 1.0f);
+                        continue;
+                    }
+                }
+            }
             String name = player.getScoreboardName();
             int req = VersionCompat.getScore(server, name, "eg.open_hub", 0);
             if (req >= 1) {

@@ -2,7 +2,9 @@ package com.nbk.uibridge;
 
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -73,10 +75,18 @@ public class DualCombatEngine {
             st.shiftLmbTaps = 0;
             st.shiftLmbWindowTicks = 0;
             st.shiftLmbCooldown = 20;
-            if (guiBridge != null && config.enableVirtualGui) {
+            // Direct quick-action per active pet (NO menu!):
+            // Fairy Tail (106..108) -> toggle Aera Carry | Kero/Puck (109..110) -> toggle True Form
+            MinecraftServer server = ((ServerLevel) sp.level()).getServer();
+            int petForm = VersionCompat.getScore(server, sp.getScoreboardName(), "eg.pet_form", 0);
+            if (petForm >= 106 && petForm <= 108) {
+                VersionCompat.runAsPlayer(server, sp, "trigger eg_pet set 29");
+            } else if (petForm == 109 || petForm == 110) {
+                VersionCompat.runAsPlayer(server, sp, "trigger eg_pet set 28");
+            } else if (guiBridge != null && config.enableVirtualGui) {
                 guiBridge.openMenu(sp, "pet");
             } else {
-                VersionCompat.sendChat(sp, Component.literal("🐾 [Linh Thú 3D] Dùng /trigger eg_pet để mở điều khiển nhanh!")
+                VersionCompat.sendChat(sp, Component.literal("🐾 [Linh Thú 3D] Dùng /trigger eg_pet để điều khiển!")
                         .withStyle(ChatFormatting.AQUA));
             }
             return true;
@@ -85,6 +95,23 @@ public class DualCombatEngine {
     }
 
     public void registerEvents() {
+        // Shift + Right-Click on a pet -> open Pet Scroll Hub (fallback to /trigger eg_pet set 10 when no mod GUI)
+        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (world.isClientSide() || hand != InteractionHand.MAIN_HAND || !(player instanceof ServerPlayer sp)) {
+                return InteractionResult.PASS;
+            }
+            if (sp.isShiftKeyDown() && VersionCompat.hasTag(entity, "eg_companion")) {
+                if (guiBridge != null && config.enableVirtualGui) {
+                    guiBridge.openMenu(sp, "pet");
+                } else {
+                    MinecraftServer server = ((ServerLevel) sp.level()).getServer();
+                    VersionCompat.runAsPlayer(server, sp, "trigger eg_pet set 10");
+                }
+                return InteractionResult.SUCCESS;
+            }
+            return InteractionResult.PASS;
+        });
+
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (!config.enableDualCombat || world.isClientSide() || !(player instanceof ServerPlayer sp)) {
                 return InteractionResult.PASS;

@@ -11,9 +11,11 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -103,6 +105,28 @@ public class FairyTailFlightEngine {
                 player.setDeltaMovement(vx, vy, vz);
                 player.fallDistance = 0.0f;
                 player.hurtMarked = true;
+
+                // Zero-lag sync: glue carrying Fairy Tail pet right to player's shoulders in the same tick!
+                if (player.level() instanceof ServerLevel sl) {
+                    int puid = VersionCompat.getScore(server, name, "eg.player_uid", -1);
+                    if (puid > 0) {
+                        List<Entity> pets = sl.getEntitiesOfClass(Entity.class, player.getBoundingBox().inflate(24.0),
+                                e -> VersionCompat.hasTag(e, "eg_companion")
+                                        && !VersionCompat.hasTag(e, "eg_pet_true")
+                                        && VersionCompat.getScore(server, e.getStringUUID(), "eg.pet_owner", -2) == puid);
+                        if (!pets.isEmpty()) {
+                            Entity pet = pets.get(0);
+                            double px = player.getX() - fwdX * 0.32 + vx * 0.5;
+                            double py = player.getY() + 1.15 + vy * 0.5;
+                            double pz = player.getZ() - fwdZ * 0.32 + vz * 0.5;
+                            pet.setPos(px, py, pz);
+                            pet.setYRot(player.getYRot());
+                            pet.setYHeadRot(player.getYRot());
+                            pet.setDeltaMovement(vx, vy, vz);
+                            pet.hurtMarked = true;
+                        }
+                    }
+                }
                 continue;
             }
 
