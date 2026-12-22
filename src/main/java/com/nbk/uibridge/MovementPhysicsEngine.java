@@ -45,6 +45,7 @@ public class MovementPhysicsEngine {
         int shiftHoldTicks;
         int airTicks;
         int groundGraceTicks;
+        int qgLaunchGraceTicks;
 
         // Out-of-combat 3-stage Dash
         int dashCooldown;
@@ -149,6 +150,7 @@ public class MovementPhysicsEngine {
         st.qgStage = 0;
         st.qgActive = false;
         st.qgQuickLanding = false;
+        st.qgLaunchGraceTicks = 0;
         st.noFallDamage = false;
         st.combatQgLockTicks = 0;
         VersionCompat.setScore(server, player.getScoreboardName(), "eg.qg_stage", 0);
@@ -453,6 +455,7 @@ public class MovementPhysicsEngine {
             VersionCompat.setScore(server, name, "eg.qg_lock", st.combatQgLockTicks > 0 ? 1 : 0);
         }
         if (st.qgCooldown > 0) st.qgCooldown--;
+        if (st.qgLaunchGraceTicks > 0) st.qgLaunchGraceTicks--;
         if (st.qgSpecialCooldown > 0) st.qgSpecialCooldown--;
 
         if (st.noSprintTicks > 0) {
@@ -490,23 +493,27 @@ public class MovementPhysicsEngine {
                 st.qgQuickLanding = false;
                 playLandingShockwave(player);
             }
-            if (st.qgActive) {
-                st.qgActive = false;
-                player.removeEffect(MobEffects.SLOW_FALLING);
-            }
-            if (st.noFallDamage) {
-                st.landingGraceTicks++;
-                if (st.landingGraceTicks >= 5) {
-                    st.noFallDamage = false;
-                    st.landingGraceTicks = 0;
+            if (st.qgLaunchGraceTicks == 0) {
+                if (st.qgActive) {
+                    st.qgActive = false;
+                    player.removeEffect(MobEffects.SLOW_FALLING);
                 }
-            }
-            st.airTicks = 0;
-            st.airChargeTicks = 0;
-            st.groundGraceTicks = 5;
-            if (st.qgStage != 0) {
-                st.qgStage = 0;
-                VersionCompat.setScore(server, name, "eg.qg_stage", 0);
+                if (st.noFallDamage) {
+                    st.landingGraceTicks++;
+                    if (st.landingGraceTicks >= 5) {
+                        st.noFallDamage = false;
+                        st.landingGraceTicks = 0;
+                    }
+                }
+                st.airTicks = 0;
+                st.airChargeTicks = 0;
+                st.groundGraceTicks = 5;
+                if (st.qgStage != 0) {
+                    st.qgStage = 0;
+                    VersionCompat.setScore(server, name, "eg.qg_stage", 0);
+                }
+            } else {
+                st.airTicks++;
             }
         } else {
             st.airTicks++;
@@ -575,8 +582,9 @@ public class MovementPhysicsEngine {
             }
             // C. OUT-OF-COMBAT KHINH CONG (strictly requires Dang Khong launch first!)
             else if (!inCombat) {
-                // C1. Ground Launch (Dang Khong): Ground (or 5-tick grace) + Look Up (<= -28 deg) + Hold Shift + Space
-                if (jumpEdge && (onGround || st.groundGraceTicks > 0) && keys.shift() && player.getXRot() <= -28.0f && st.qgCooldown == 0 && !st.qgActive) {
+                st.doubleSpaceWindow = 0;
+                // C1. Ground Launch (Dang Khong): Ground (or 5-tick grace) + Look Up (<= -22 deg) + Hold Shift + Space
+                if (jumpEdge && (onGround || st.groundGraceTicks > 0) && keys.shift() && player.getXRot() <= -22.0f && st.qgCooldown == 0 && !st.qgActive) {
                     executeGroundLaunch(server, player, st);
                 }
                 // C2. Mid-Air Space (ONLY when st.qgActive == true — prevents accidental double-space flight!):
@@ -596,7 +604,7 @@ public class MovementPhysicsEngine {
 
                 // C3. Instant Quick Land (Dap Nhanh): Press Shift or Ctrl anytime in mid-air while in Khinh Cong!
                 boolean quickLandTrigger = shiftEdge || (!keys.shift() && keys.sprint() && !st.wasSprint);
-                if (!onGround && (st.qgActive || st.qgStage > 0) && !st.qgQuickLanding && quickLandTrigger) {
+                if (!onGround && (st.qgActive || st.qgStage > 0) && st.qgLaunchGraceTicks == 0 && !st.qgQuickLanding && quickLandTrigger) {
                     executeQuickLand(server, player, st);
                 }
             }
@@ -810,6 +818,7 @@ public class MovementPhysicsEngine {
         st.qgStage = 0;
         st.qgCooldown = config.qgCooldownTicks;
         st.qgActive = true;
+        st.qgLaunchGraceTicks = 8;
         st.qgQuickLanding = false;
         st.noFallDamage = true;
 

@@ -10,7 +10,7 @@
     {
       "type": "bitmap",
       "file": "er_gen:font/stamina_top.png",
-      "ascent": -14,
+      "ascent": -52,
       "height": 22,
       "chars": [
         "",
